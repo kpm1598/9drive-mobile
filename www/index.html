@@ -39,7 +39,9 @@
   nav { position: fixed; left: 0; right: 0; bottom: 0; background: #101012; border-top: 1px solid #232328;
         display: flex; padding-bottom: env(safe-area-inset-bottom); }
   nav button { flex: 1; background: none; border: 0; color: #a1a1aa; padding: 13px 0 11px; font-size: 13px; font-weight: 600; }
-  nav button.active { color: #fafafa; }
+  nav button.active { color: #fff; }
+  nav button span { display: inline-block; padding: 5px 16px; border-radius: 99px; }
+  nav button.active span { background: #0b57d0; }
   .hidden { display: none; }
   .crumb { color: #a1a1aa; font-size: 13px; margin-bottom: 10px; }
   .crumb b { color: #fafafa; }
@@ -104,13 +106,19 @@
 
   <!-- FILES -->
   <section id="filesScreen" class="hidden">
-    <h1>Files</h1>
+    <h1>Photos</h1>
     <p class="sub" id="filesSub">All files across your accounts</p>
     <input type="search" id="search" placeholder="Search files…">
+    <div class="chips" id="collectionChips">
+      <button class="chip" data-collection="photos">🖼️ Photos</button>
+      <button class="chip" data-collection="albums">📁 Albums</button>
+      <button class="chip" data-collection="documents">📄 Documents</button>
+      <button class="chip" data-collection="screenshots">📱 Screenshots</button>
+      <button class="chip" data-collection="favorites">★ Favorites</button>
+    </div>
     <div class="chips">
       <button class="chip" id="recentsBtn">🕐 Recents</button>
-      <button class="chip" id="starredBtn">★ Favorites</button>
-      <button class="chip" id="filtersBtn">Filters</button>
+      <button class="chip" id="filtersBtn">⚙ Filters</button>
     </div>
     <div class="card hidden" id="filterPanel">
       <label for="fType">Type</label>
@@ -168,9 +176,9 @@
 </div>
 
 <nav id="tabbar" class="hidden">
-  <button data-tab="files" class="active">Files</button>
-  <button data-tab="quota">Storage</button>
-  <button data-tab="backup">Backup</button>
+  <button data-tab="files" class="active"><span>🖼️ Photos</span></button>
+  <button data-tab="quota"><span>☁️ Storage</span></button>
+  <button data-tab="backup"><span>⬆ Backup</span></button>
 </nav>
 
 <!-- VIEWER (Google Photos style) -->
@@ -198,6 +206,7 @@
   var currentFolder = null, folderStack = [];
   var currentFiles = [], allFiles = [], currentFolders = [], viewerIndex = -1, viewerSeq = 0, viewerCache = {};
   var viewMode = null; // null | 'recents' | 'starred'
+  var collection = null; // null | photos | albums | documents | screenshots | favorites
   var filters = { type: 'all', account: 'all', date: 'all', sort: 'newest' };
   var thumbCache = new Map(), thumbFailed = new Set(), thumbQueue = [], thumbActive = 0;
   var THUMB_CACHE_MAX = 300, THUMB_CONCURRENT = 4;
@@ -411,7 +420,8 @@
   function visibleFiles() {
     var list = allFiles.filter(function (f) {
       var mime = f.mimeType || '';
-      if (viewMode === 'starred' && !f.starred) return false;
+      if ((viewMode === 'starred' || collection === 'favorites') && !f.starred) return false;
+      if (collection === 'screenshots' && !(mime.indexOf('image/') === 0 && /screenshot/i.test(f.name || ''))) return false;
       if (filters.type === 'image' && mime.indexOf('image/') !== 0) return false;
       if (filters.type === 'video' && mime.indexOf('video/') !== 0) return false;
       if (filters.type === 'document' && !isDocMime(mime)) return false;
@@ -450,21 +460,27 @@
   }
   function updateFilterUI() {
     $('recentsBtn').classList.toggle('active', viewMode === 'recents');
-    $('starredBtn').classList.toggle('active', viewMode === 'starred');
+    document.querySelectorAll('[data-collection]').forEach(function (b) {
+      b.classList.toggle('active', b.dataset.collection === collection);
+    });
     var n = activeFilterCount();
     $('filtersBtn').innerHTML = 'Filters' + (n ? '<span class="badge">' + n + '</span>' : '');
     $('filtersBtn').classList.toggle('active', n > 0);
     $('filterCount').textContent = currentFiles.length + ' of ' + allFiles.length + ' files';
-    $('filesSub').textContent = viewMode === 'starred' ? 'Your starred favorites'
+    $('filesSub').textContent = collection === 'favorites' || viewMode === 'starred' ? 'Your starred favorites'
+      : collection === 'screenshots' ? 'Screenshots & recordings'
+      : collection === 'documents' ? 'Documents across your accounts'
+      : collection === 'photos' ? 'Photos across your accounts'
+      : collection === 'albums' ? 'Albums & folders'
       : viewMode === 'recents' ? 'Recently added, newest first'
       : 'All files across your accounts';
   }
   function renderFiles() {
     currentFiles = visibleFiles();
-    var showFolders = !viewMode && activeFilterCount() === 0 && !$('search').value.trim();
+    var showFolders = (!collection || collection === 'albums') && !viewMode && activeFilterCount() === 0 && !$('search').value.trim();
     if (!currentFiles.length && !(showFolders && currentFolders.length)) {
       $('fileList').innerHTML = '<p class="status">' +
-        (viewMode === 'starred' ? 'No starred files yet. Tap ☆ on a file to favorite it.'
+        (viewMode === 'starred' || collection === 'favorites' ? 'No starred files yet. Tap ☆ on a file to favorite it.'
          : allFiles.length ? 'No files match these filters.' : 'Nothing here yet. Upload something!') + '</p>';
       updateFilterUI();
       return;
@@ -534,10 +550,16 @@
     viewMode = viewMode === 'recents' ? null : 'recents';
     renderFiles();
   };
-  $('starredBtn').onclick = function () {
-    viewMode = viewMode === 'starred' ? null : 'starred';
-    renderFiles();
-  };
+  document.querySelectorAll('[data-collection]').forEach(function (b) {
+    b.onclick = function () {
+      var c = b.dataset.collection;
+      collection = collection === c ? null : c;
+      if (collection === 'photos') { filters.type = 'image'; $('fType').value = 'image'; }
+      else if (collection === 'documents') { filters.type = 'document'; $('fType').value = 'document'; }
+      else if (filters.type === 'image' || filters.type === 'document') { filters.type = 'all'; $('fType').value = 'all'; }
+      renderFiles();
+    };
+  });
   $('filtersBtn').onclick = function () { $('filterPanel').classList.toggle('hidden'); };
   ['fType','fAccount','fDate','fSort'].forEach(function (id) {
     $(id).onchange = function () {
@@ -548,7 +570,7 @@
   });
   $('clearFiltersBtn').onclick = function () {
     filters = { type: 'all', account: 'all', date: 'all', sort: 'newest' };
-    viewMode = null;
+    viewMode = null; collection = null;
     $('fType').value = 'all'; $('fAccount').value = 'all';
     $('fDate').value = 'all'; $('fSort').value = 'newest';
     renderFiles();

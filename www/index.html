@@ -221,6 +221,7 @@
     <button class="vbtn" id="viewerInfo" aria-label="Info">ⓘ</button>
     <button class="vbtn" id="viewerShare" aria-label="Share">↗</button>
     <button class="vbtn" id="viewerStar" aria-label="Star">☆</button>
+    <button class="vbtn" id="viewerTrash" aria-label="Move to trash">🗑</button>
     <button class="vbtn" id="viewerDownload" aria-label="Download">⬇</button>
   </div>
   <div id="viewerStage">
@@ -890,6 +891,25 @@
   }
   $('viewerClose').onclick = function () { closeViewer(false); };
   $('viewerStar').onclick = function () { toggleStar(currentFiles[viewerIndex]); };
+  $('viewerTrash').onclick = function () {
+    var f = currentFiles[viewerIndex];
+    if (!f) return;
+    if (!confirm('Move to trash?\n\n' + (f.name || 'This file') + '\nYou can restore it from Recycle Bin on the website.')) return;
+    $('viewerMeta').textContent = 'Moving to trash…';
+    api('/files/batch', {
+      method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileIds: [f.id] })
+    }).then(function () {
+      allFiles = allFiles.filter(function (x) { return x.id !== f.id; });
+      currentFiles = currentFiles.filter(function (x) { return x.id !== f.id; });
+      selectedIds.delete(f.id);
+      closeViewer(false);
+      renderFiles();
+      setStatus('Moved to trash ✓', 'ok');
+    }).catch(function (e) {
+      $('viewerMeta').textContent = 'Trash failed: ' + e.message;
+    });
+  };
   $('viewerShare').onclick = function () {
     var f = currentFiles[viewerIndex];
     if (!f) return;

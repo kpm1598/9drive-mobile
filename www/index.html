@@ -42,6 +42,31 @@
   .hidden { display: none; }
   .crumb { color: #a1a1aa; font-size: 13px; margin-bottom: 10px; }
   .crumb b { color: #fafafa; }
+
+  .file { cursor: pointer; }
+  .file:active { background: #17171a; }
+  #viewer { position: fixed; inset: 0; background: #000; z-index: 50; display: flex; flex-direction: column; }
+  #viewer.hidden { display: none; }
+  #viewerTop { display: flex; align-items: center; gap: 10px; padding: calc(10px + env(safe-area-inset-top)) 12px 10px;
+               background: linear-gradient(rgba(0,0,0,.75), transparent); position: absolute; top: 0; left: 0; right: 0; z-index: 3; }
+  #viewerTop .vtitle { flex: 1; min-width: 0; }
+  #viewerName { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #viewerMeta { font-size: 12px; color: #a1a1aa; margin-top: 1px; }
+  .vbtn { width: 40px; height: 40px; border-radius: 50%; border: 0; background: rgba(255,255,255,.12);
+          color: #fff; font-size: 19px; display: flex; align-items: center; justify-content: center; flex: none; }
+  .vbtn:active { background: rgba(255,255,255,.25); }
+  #viewerStage { flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; position: relative; }
+  #viewerImg, #viewerVideo { max-width: 100%; max-height: 100%; object-fit: contain; }
+  #viewerFrame { width: 100%; height: 100%; border: 0; background: #fff; }
+  #viewerMsg { color: #d4d4d8; font-size: 15px; text-align: center; padding: 24px; line-height: 1.6; }
+  .varrow { position: absolute; top: 50%; transform: translateY(-50%); z-index: 2; width: 44px; height: 64px;
+            border: 0; border-radius: 10px; background: rgba(255,255,255,.10); color: #fff; font-size: 26px; }
+  .varrow:active { background: rgba(255,255,255,.25); }
+  .varrow:disabled { opacity: .25; }
+  #viewerPrev { left: 8px; } #viewerNext { right: 8px; }
+  #viewerBottom { padding: 10px 16px calc(12px + env(safe-area-inset-bottom)); text-align: center;
+                  color: #a1a1aa; font-size: 13px; position: absolute; bottom: 0; left: 0; right: 0;
+                  background: linear-gradient(transparent, rgba(0,0,0,.75)); }
 </style>
 </head>
 <body>
@@ -117,10 +142,29 @@
   <button data-tab="backup">Backup</button>
 </nav>
 
+<!-- VIEWER (Google Photos style) -->
+<div id="viewer" class="hidden" role="dialog" aria-label="File viewer">
+  <div id="viewerTop">
+    <button class="vbtn" id="viewerClose" aria-label="Close">←</button>
+    <div class="vtitle"><div id="viewerName"></div><div id="viewerMeta"></div></div>
+    <button class="vbtn" id="viewerDownload" aria-label="Download">⬇</button>
+  </div>
+  <div id="viewerStage">
+    <button class="varrow" id="viewerPrev" aria-label="Previous">‹</button>
+    <div id="viewerMsg">Loading…</div>
+    <img id="viewerImg" class="hidden" alt="">
+    <video id="viewerVideo" class="hidden" controls playsinline></video>
+    <iframe id="viewerFrame" class="hidden" title="Preview"></iframe>
+    <button class="varrow" id="viewerNext" aria-label="Next">›</button>
+  </div>
+  <div id="viewerBottom"><span id="viewerCounter"></span></div>
+</div>
+
 <script>
   var API = 'https://whacky-dwindle-overfull.ngrok-free.dev/api';
   var plugin = null;
   var currentFolder = null, folderStack = [];
+  var currentFiles = [], viewerIndex = -1, viewerSeq = 0, viewerCache = {};
 
   function $(id) { return document.getElementById(id); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -256,13 +300,17 @@
           '<div class="thumb">' + iconFor(null, true) + '</div><div>' +
           '<div class="fname">' + esc(f.name) + '</div><div class="fmeta">Folder</div></div></div>';
       });
-      files.forEach(function (f) {
+      currentFiles = files;
+      files.forEach(function (f, i) {
         var acct = f.connectedAccount && f.connectedAccount.email ? ' · ' + f.connectedAccount.email : '';
-        html += '<div class="file"><div class="thumb">' + iconFor(f.mimeType) + '</div><div>' +
+        html += '<div class="file" data-file="' + i + '"><div class="thumb">' + iconFor(f.mimeType) + '</div><div>' +
           '<div class="fname">' + esc(f.name) + '</div>' +
           '<div class="fmeta">' + fmtBytes(f.sizeBytes) + ' · ' + fmtDate(f.createdAt) + esc(acct) + '</div></div></div>';
       });
       $('fileList').innerHTML = html;
+      document.querySelectorAll('[data-file]').forEach(function (el) {
+        el.onclick = function () { openViewer(Number(el.dataset.file)); };
+      });
       document.querySelectorAll('[data-folder]').forEach(function (el) {
         el.onclick = function () {
           folderStack.push({ id: currentFolder, name: el.dataset.name });
@@ -315,6 +363,159 @@
       $('uploadStatus').className = 'status err';
     }).finally(function () { $('uploadBtn').disabled = false; });
   };
+
+
+  // ---- viewer (Google Photos style) ----
+  function viewerKind(f) {
+    var m = f.mimeType || '';
+    if (m.indexOf('image/') === 0) return 'image';
+    if (m.indexOf('video/') === 0) return 'video';
+    if (m.indexOf('pdf') >= 0) return 'pdf';
+    return 'other';
+  }
+  function fetchPreviewBlob(f) {
+    if (viewerCache[f.id]) return Promise.resolve(viewerCache[f.id]);
+    return api('/files/' + encodeURIComponent(f.id) + '/preview-token', { method: 'POST' })
+      .then(function (d) {
+        var path = d.path || new URL(d.url).pathname;
+        return rawFetch(path, {});
+      })
+      .then(function (res) {
+        if (!res.ok) throw new Error('Preview failed (' + res.status + ')');
+        return res.blob();
+      })
+      .then(function (blob) {
+        var url = URL.createObjectURL(blob);
+        viewerCache[f.id] = url;
+        return url;
+      });
+  }
+  function showViewerMsg(msg) {
+    $('viewerImg').classList.add('hidden');
+    $('viewerVideo').classList.add('hidden');
+    $('viewerFrame').classList.add('hidden');
+    var m = $('viewerMsg'); m.textContent = msg; m.classList.remove('hidden');
+  }
+  function openViewer(i) {
+    if (i < 0 || i >= currentFiles.length) return;
+    viewerIndex = i;
+    $('viewer').classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+    try { history.pushState({ viewer: true }, ''); } catch (e) {}
+    renderViewer();
+  }
+  function closeViewer(fromPop) {
+    if ($('viewer').classList.contains('hidden')) return;
+    viewerSeq++;
+    $('viewer').classList.add('hidden');
+    document.body.style.overflow = '';
+    var v = $('viewerVideo'); v.pause(); v.removeAttribute('src'); v.load();
+    Object.keys(viewerCache).forEach(function (k) { URL.revokeObjectURL(viewerCache[k]); });
+    viewerCache = {};
+    viewerIndex = -1;
+    if (!fromPop) { try { history.back(); } catch (e) {} }
+  }
+  function stepViewer(d) {
+    var n = viewerIndex + d;
+    if (n < 0 || n >= currentFiles.length) return;
+    viewerIndex = n;
+    renderViewer();
+  }
+  function renderViewer() {
+    var f = currentFiles[viewerIndex];
+    if (!f) return;
+    var seq = ++viewerSeq;
+    $('viewerName').textContent = f.name || '';
+    $('viewerMeta').textContent = fmtBytes(f.sizeBytes) + ' · ' + fmtDate(f.createdAt) +
+      (f.connectedAccount && f.connectedAccount.email ? ' · ' + f.connectedAccount.email : '');
+    $('viewerCounter').textContent = (viewerIndex + 1) + ' / ' + currentFiles.length;
+    $('viewerPrev').disabled = viewerIndex <= 0;
+    $('viewerNext').disabled = viewerIndex >= currentFiles.length - 1;
+    var kind = viewerKind(f);
+    if (kind === 'other') {
+      showViewerMsg(iconFor(f.mimeType) + '  ' + (f.name || 'File') + '\nNo preview for this file type — tap ⬇ to download it.');
+      $('viewerMsg').style.whiteSpace = 'pre-line';
+      return;
+    }
+    showViewerMsg('Loading…');
+    fetchPreviewBlob(f).then(function (url) {
+      if (seq !== viewerSeq) return;
+      $('viewerMsg').classList.add('hidden');
+      if (kind === 'image') {
+        var img = $('viewerImg'); img.src = url; img.alt = f.name || '';
+        img.classList.remove('hidden');
+        // Preload neighbours so swiping feels instant.
+        [viewerIndex - 1, viewerIndex + 1].forEach(function (j) {
+          var nf = currentFiles[j];
+          if (nf && viewerKind(nf) === 'image' && !viewerCache[nf.id])
+            fetchPreviewBlob(nf).catch(function () {});
+        });
+      } else if (kind === 'video') {
+        var v = $('viewerVideo'); v.src = url; v.classList.remove('hidden');
+      } else {
+        var fr = $('viewerFrame'); fr.src = url; fr.classList.remove('hidden');
+      }
+    }).catch(function (e) {
+      if (seq !== viewerSeq) return;
+      showViewerMsg('Could not load preview: ' + e.message + '\nIs the UserLAnd server running?');
+      $('viewerMsg').style.whiteSpace = 'pre-line';
+    });
+  }
+  $('viewerClose').onclick = function () { closeViewer(false); };
+  $('viewerPrev').onclick = function (e) { e.stopPropagation(); stepViewer(-1); };
+  $('viewerNext').onclick = function (e) { e.stopPropagation(); stepViewer(1); };
+  $('viewerStage').onclick = function (e) {
+    if (e.target === $('viewerStage')) closeViewer(false);
+  };
+  $('viewerDownload').onclick = function () {
+    var f = currentFiles[viewerIndex];
+    if (!f) return;
+    $('viewerMeta').textContent = 'Downloading…';
+    rawFetch('/files/' + encodeURIComponent(f.id) + '/download', {})
+      .then(function (res) {
+        if (!res.ok) throw new Error('Download failed (' + res.status + ')');
+        return res.blob();
+      })
+      .then(function (blob) {
+        var file = null;
+        try { file = new File([blob], f.name || 'download', { type: blob.type }); } catch (e) {}
+        if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+          return navigator.share({ files: [file], title: f.name });
+        }
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = f.name || 'download';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
+      })
+      .then(function () { renderViewerMetaOnly(); })
+      .catch(function (e) {
+        if (e && e.name === 'AbortError') { renderViewerMetaOnly(); return; }
+        $('viewerMeta').textContent = e.message;
+      });
+  };
+  function renderViewerMetaOnly() {
+    var f = currentFiles[viewerIndex];
+    if (f) $('viewerMeta').textContent = fmtBytes(f.sizeBytes) + ' · ' + fmtDate(f.createdAt);
+  }
+  var touchX = null, touchY = null;
+  $('viewerStage').addEventListener('touchstart', function (e) {
+    touchX = e.changedTouches[0].clientX; touchY = e.changedTouches[0].clientY;
+  }, { passive: true });
+  $('viewerStage').addEventListener('touchend', function (e) {
+    if (touchX === null) return;
+    var dx = e.changedTouches[0].clientX - touchX;
+    var dy = e.changedTouches[0].clientY - touchY;
+    touchX = touchY = null;
+    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.5) stepViewer(dx < 0 ? 1 : -1);
+  }, { passive: true });
+  document.addEventListener('keydown', function (e) {
+    if ($('viewer').classList.contains('hidden')) return;
+    if (e.key === 'ArrowRight') stepViewer(1);
+    else if (e.key === 'ArrowLeft') stepViewer(-1);
+    else if (e.key === 'Escape') closeViewer(false);
+  });
+  window.addEventListener('popstate', function () { closeViewer(true); });
 
   // ---- quota ----
   function loadQuota() {

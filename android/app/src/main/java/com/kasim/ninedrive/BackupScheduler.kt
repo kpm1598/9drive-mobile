@@ -22,7 +22,7 @@ object BackupScheduler {
             )
             .setRequiresCharging(BackupSettings.chargingOnly(ctx))
             .build()
-        val request = PeriodicWorkRequestBuilder<BackupWorker>(24, TimeUnit.HOURS)
+        val request = PeriodicWorkRequestBuilder<BackupWorker>(7, TimeUnit.DAYS)
             .setConstraints(constraints)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
             .build()

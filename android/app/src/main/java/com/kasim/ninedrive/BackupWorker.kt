@@ -47,8 +47,8 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         var uploaded = 0
         var failed = 0
         var authFailed = false
-        for (item in pending.take(MAX_PER_RUN)) {
-            setForeground(foregroundInfo("Backing up ${uploaded + 1}/${minOf(pending.size, MAX_PER_RUN)}: ${item.name}"))
+        for (item in pending) {
+            setForeground(foregroundInfo("Backing up ${uploaded + 1}/${pending.size}: ${item.name}"))
             when (upload(ctx, apiKey, item)) {
                 UploadResult.OK -> { BackupSettings.markUploaded(ctx, item.key); uploaded++ }
                 UploadResult.AUTH -> { authFailed = true; failed++ }
@@ -226,6 +226,5 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
     companion object {
         private const val CHANNEL_ID = "ninedrive_backup"
         private const val NOTIF_ID = 9001
-        private const val MAX_PER_RUN = 100
     }
 }

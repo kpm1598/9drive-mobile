@@ -39,9 +39,29 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
 
         val done = BackupSettings.uploadedKeys(ctx)
         val scanned = scan(ctx)
-        val pending = scanned.filter { it.key !in done }
+        var pending = scanned.filter { it.key !in done }
+
+        // Server-side duplicate prevention: same name+size anywhere in the
+        // pool (any account) = already backed up. Skip + remember locally.
+        // If the check itself fails (server down/old backend), upload anyway —
+        // the server also enforces duplicates on the upload path.
+        var skippedDuplicates = 0
+        if (pending.isNotEmpty()) {
+            setForeground(foregroundInfo("Checking ${pending.size} files for duplicates…"))
+            val existing = checkDuplicates(apiKey, pending)
+            if (existing.isNotEmpty()) {
+                val (dupes, fresh) = pending.partition { "${it.name.lowercase(Locale.US)}|${it.size}" in existing }
+                dupes.forEach { BackupSettings.markUploaded(ctx, it.key) }
+                skippedDuplicates = dupes.size
+                pending = fresh
+            }
+        }
         if (pending.isEmpty()) {
-            BackupSettings.setLastStatus(ctx, "Up to date — checked ${now()}, ${scanned.size} files scanned, nothing new.")
+            BackupSettings.setLastStatus(
+                ctx,
+                "Up to date — checked ${now()}, ${scanned.size} files scanned" +
+                    if (skippedDuplicates > 0) ", $skippedDuplicates duplicates skipped." else ", nothing new."
+            )
             return Result.success()
         }
 
@@ -65,7 +85,9 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 authFailed -> "API key rejected (${now()}). Create a new key in 9Drive and paste it again."
                 failed > 0 -> "Backed up $uploaded, $failed failed (${now()}). Will retry — is the UserLAnd server running?"
                 remaining > 0 -> "Backed up $uploaded (${now()}). $remaining more queued for the next run."
-                else -> "Backed up $uploaded file(s) — ${now()}."
+                else -> "Backed up $uploaded file(s)" +
+                    (if (skippedDuplicates > 0) ", $skippedDuplicates duplicates skipped" else "") +
+                    " — ${now()}."
             }
         )
         return when {
@@ -76,6 +98,45 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
     }
 
     private enum class UploadResult { OK, AUTH, RETRY }
+
+    /** Returns lowercase "name|size" keys the server already has. Empty on any failure. */
+    private fun checkDuplicates(apiKey: String, items: List<Item>): Set<String> {
+        val found = mutableSetOf<String>()
+        for (chunk in items.chunked(200)) {
+            var conn: HttpURLConnection? = null
+            try {
+                val body = JSONObject().put(
+                    "files",
+                    JSONArray().also { arr ->
+                        chunk.forEach { arr.put(JSONObject().put("name", it.name).put("size", it.size.toString())) }
+                    }
+                ).toString()
+                conn = (URL(BackupSettings.SERVER_URL + "/api/v1/files/check-duplicates").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    connectTimeout = 30_000
+                    readTimeout = 60_000
+                    setRequestProperty("Authorization", "Bearer $apiKey")
+                    setRequestProperty("ngrok-skip-browser-warning", "1")
+                    setRequestProperty("User-Agent", "9DriveAndroid/1.0")
+                    setRequestProperty("Content-Type", "application/json")
+                }
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                if (conn.responseCode !in 200..299) return emptySet()
+                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                val duplicates = JSONObject(text).optJSONArray("duplicates") ?: JSONArray()
+                for (i in 0 until duplicates.length()) {
+                    val d = duplicates.getJSONObject(i)
+                    found.add("${d.optString("name").lowercase(Locale.US)}|${d.optString("size")}")
+                }
+            } catch (e: Exception) {
+                return emptySet()
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        return found
+    }
 
     private fun upload(ctx: Context, apiKey: String, item: Item): UploadResult {
         val boundary = "----9DriveBoundary" + System.currentTimeMillis()

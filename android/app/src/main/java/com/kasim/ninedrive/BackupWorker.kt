@@ -25,7 +25,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
 
     private data class Item(
         val uri: Uri, val name: String, val size: Long,
-        val modified: Long, val mime: String, val key: String
+        val modified: Long, val mime: String, val key: String, val folderPath: String = ""
     )
 
     override suspend fun doWork(): Result {
@@ -159,6 +159,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                     .put("fileName", item.name)
                     .put("mimeType", item.mime)
                     .put("sizeBytes", item.size.toString())
+                    .put("folderPath", item.folderPath)
             ).toString()
 
             conn.outputStream.use { out ->
@@ -242,7 +243,8 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                                 size = size,
                                 modified = modified,
                                 mime = c.getString(mimeCol) ?: "application/octet-stream",
-                                key = "$uri|$size|$modified"
+                                key = "$uri|$size|$modified",
+                                folderPath = path.trim('/')
                             )
                         )
                     }

@@ -142,6 +142,7 @@
     <div class="chips">
       <button class="chip" id="recentsBtn">🕐 Recents</button>
       <button class="chip" id="filtersBtn">⚙ Filters</button>
+      <button class="chip" id="newFolderBtn">📁＋ New Folder</button>
     </div>
     <div class="card hidden" id="filterPanel">
       <label for="fType">Type</label>
@@ -154,6 +155,13 @@
       <select id="fSort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="name">Name A–Z</option><option value="largest">Largest first</option><option value="smallest">Smallest first</option></select>
       <p class="status" id="filterCount" style="margin-top:12px"></p>
       <button class="ghost" id="clearFiltersBtn">Clear filters</button>
+    </div>
+    <div class="card hidden" id="newFolderPanel">
+      <label for="newFolderName">Folder name</label>
+      <input type="text" id="newFolderName" placeholder="e.g. College">
+      <p class="status" id="newFolderStatus" style="margin-top:10px"></p>
+      <button class="primary" id="createFolderBtn">Create Folder</button>
+      <button class="ghost" id="cancelFolderBtn" style="margin-top:8px">Cancel</button>
     </div>
     <div class="crumb hidden" id="crumb"></div>
     <div class="card" id="fileList"><p class="status">Loading…</p></div>
@@ -769,7 +777,27 @@
     searchTimer = setTimeout(loadFiles, 400);
   };
 
-  $('uploadBtn').onclick = function () { $('picker').click(); };
+$('newFolderBtn').onclick = function () {
+    $('newFolderPanel').classList.toggle('hidden');
+    $('newFolderStatus').textContent = '';
+    $('newFolderName').focus();
+  };
+  $('cancelFolderBtn').onclick = function () { $('newFolderPanel').classList.add('hidden'); };
+  $('createFolderBtn').onclick = function () {
+    var name = $('newFolderName').value.trim();
+    if (!name) { $('newFolderStatus').textContent = 'Type a folder name first.'; return; }
+    $('newFolderStatus').textContent = 'Creating…';
+    api('/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name, parentId: currentFolder || null }) })
+      .then(function () {
+        $('newFolderName').value = '';
+        $('newFolderPanel').classList.add('hidden');
+        $('uploadStatus').textContent = 'Folder "' + name + '" created ✓';
+        loadFiles();
+      })
+      .catch(function (e) { $('newFolderStatus').textContent = 'Could not create folder: ' + e.message; });
+  };
+    $('uploadBtn').onclick = function () { $('picker').click(); };
   $('picker').onchange = function () {
     var files = Array.prototype.slice.call($('picker').files || []);
     $('picker').value = '';

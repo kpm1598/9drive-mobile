@@ -1,0 +1,10 @@
+{
+  "appId": "com.kasim.ninedrive",
+  "appName": "9Drive",
+  "backgroundColor": "#0a0a0b",
+  "overrideUserAgent": "9DriveAndroid/1.0",
+  "server": {
+    "androidScheme": "https"
+  },
+  "webDir": "www"
+}

@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>9Drive</title>
+<style>
+  * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
+  body { background: #0a0a0b; color: #fafafa; font-family: system-ui, -apple-system, Roboto, sans-serif; }
+  #app { padding: 20px 18px 96px; max-width: 640px; margin: 0 auto; }
+  .logo { width: 64px; height: 64px; border-radius: 16px; background: #17171a; border: 1px solid #26262b;
+          display: flex; align-items: center; justify-content: center; font-size: 36px; font-weight: 800; }
+  h1 { font-size: 26px; margin: 14px 0 4px; } h2 { font-size: 17px; margin-bottom: 12px; }
+  .sub { color: #a1a1aa; font-size: 14px; margin-bottom: 22px; line-height: 1.5; }
+  .card { background: #121214; border: 1px solid #232328; border-radius: 14px; padding: 18px; margin-bottom: 14px; }
+  button.primary { width: 100%; padding: 15px; border: 0; border-radius: 12px; background: #fafafa;
+                   color: #0a0a0b; font-size: 15px; font-weight: 700; }
+  button.ghost { width: 100%; padding: 13px; border: 1px solid #2c2c32; border-radius: 12px;
+                 background: transparent; color: #fafafa; font-size: 14px; font-weight: 600; margin-top: 10px; }
+  button:disabled { opacity: .5; }
+  input[type="email"], input[type="password"], input[type="search"] {
+    width: 100%; padding: 13px; border-radius: 10px; border: 1px solid #2c2c32;
+    background: #0a0a0b; color: #fafafa; font-size: 15px; margin-bottom: 10px; }
+  label.row { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; font-size: 15px; }
+  label.row small { display: block; color: #a1a1aa; font-size: 12px; margin-top: 2px; }
+  input[type="checkbox"] { width: 22px; height: 22px; accent-color: #fafafa; flex: none; }
+  .status { color: #a1a1aa; font-size: 13px; line-height: 1.55; }
+  .ok { color: #4ade80; } .err { color: #f87171; }
+  .file { display: flex; gap: 12px; align-items: center; padding: 12px 2px; border-bottom: 1px solid #1c1c20; }
+  .file:last-child { border-bottom: 0; }
+  .thumb { width: 42px; height: 42px; border-radius: 10px; background: #1a1a1e; border: 1px solid #26262b;
+           display: flex; align-items: center; justify-content: center; font-size: 19px; flex: none; }
+  .fname { font-size: 14px; font-weight: 600; word-break: break-all; }
+  .fmeta { font-size: 12px; color: #a1a1aa; margin-top: 2px; word-break: break-all; }
+  .bar { height: 8px; border-radius: 99px; background: #232328; overflow: hidden; margin: 10px 0 6px; }
+  .bar > div { height: 100%; background: #fafafa; border-radius: 99px; }
+  .big { font-size: 30px; font-weight: 800; }
+  nav { position: fixed; left: 0; right: 0; bottom: 0; background: #101012; border-top: 1px solid #232328;
+        display: flex; padding-bottom: env(safe-area-inset-bottom); }
+  nav button { flex: 1; background: none; border: 0; color: #a1a1aa; padding: 13px 0 11px; font-size: 13px; font-weight: 600; }
+  nav button.active { color: #fafafa; }
+  .hidden { display: none; }
+  .crumb { color: #a1a1aa; font-size: 13px; margin-bottom: 10px; }
+  .crumb b { color: #fafafa; }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- LOGIN -->
+  <section id="loginScreen">
+    <div class="logo">9</div>
+    <h1>9Drive</h1>
+    <p class="sub">Your pooled Google Drive storage, as its own app.
+    Sign in with your 9Drive account.</p>
+    <div class="card">
+      <input type="email" id="email" placeholder="Email" autocomplete="username">
+      <input type="password" id="password" placeholder="Password" autocomplete="current-password">
+      <button class="primary" id="loginBtn">Sign in</button>
+      <p class="status" id="loginStatus" style="margin-top:12px"></p>
+    </div>
+    <p class="status">The app talks to your 9Drive server in the background —
+    make sure it's running in UserLAnd on this phone.</p>
+  </section>
+
+  <!-- FILES -->
+  <section id="filesScreen" class="hidden">
+    <h1>Files</h1>
+    <p class="sub" id="filesSub">All files across your accounts</p>
+    <input type="search" id="search" placeholder="Search files…">
+    <div class="crumb hidden" id="crumb"></div>
+    <div class="card" id="fileList"><p class="status">Loading…</p></div>
+    <input type="file" id="picker" multiple class="hidden">
+    <button class="primary" id="uploadBtn">Upload files</button>
+    <p class="status" id="uploadStatus" style="margin-top:10px"></p>
+  </section>
+
+  <!-- QUOTA -->
+  <section id="quotaScreen" class="hidden">
+    <h1>Storage</h1>
+    <p class="sub">Combined pool across connected accounts</p>
+    <div class="card" id="quotaCard"><p class="status">Loading…</p></div>
+    <div class="card" id="accountsCard"><h2>Accounts</h2><p class="status">Loading…</p></div>
+    <button class="ghost" id="logoutBtn">Sign out</button>
+  </section>
+
+  <!-- BACKUP -->
+  <section id="backupScreen" class="hidden">
+    <h1>Auto backup</h1>
+    <p class="sub">New photos &amp; files upload to your pool automatically,
+    divided across accounts. Nothing is deleted from this phone.</p>
+    <div class="card">
+      <p class="status" id="backupStatus">Loading…</p>
+      <div style="height:10px"></div>
+      <button class="primary" id="keyBtn">Create backup key &amp; save it</button>
+      <p class="status" style="margin-top:8px">One tap: creates an API key on your
+      server and stores it encrypted on this phone. Or paste one manually:</p>
+      <div style="height:8px"></div>
+      <input type="password" id="apiKey" placeholder="Paste API key (9d_live_…)" autocomplete="off">
+      <label class="row"><span>Camera<small>DCIM/Camera photos &amp; videos</small></span><input type="checkbox" id="camera"></label>
+      <label class="row"><span>Screenshots<small>Pictures/Screenshots</small></span><input type="checkbox" id="screenshots"></label>
+      <label class="row"><span>Downloads<small>Download folder</small></span><input type="checkbox" id="downloads"></label>
+      <label class="row"><span>Wi-Fi only<small>Never use mobile data</small></span><input type="checkbox" id="wifiOnly"></label>
+      <label class="row"><span>Charging only<small>Only while plugged in</small></span><input type="checkbox" id="chargingOnly"></label>
+      <button class="primary" id="saveBtn">Save settings</button>
+      <button class="ghost" id="permBtn">Grant photo/video permission</button>
+      <button class="ghost" id="nowBtn">Back up now</button>
+    </div>
+    <p class="status">Runs about every 6 hours, only while your 9Drive server is
+    running in UserLAnd. Set UserLAnd battery to Unrestricted so Android doesn't kill it.</p>
+  </section>
+</div>
+
+<nav id="tabbar" class="hidden">
+  <button data-tab="files" class="active">Files</button>
+  <button data-tab="quota">Storage</button>
+  <button data-tab="backup">Backup</button>
+</nav>
+
+<script>
+  var API = 'https://whacky-dwindle-overfull.ngrok-free.dev/api';
+  var plugin = null;
+  var currentFolder = null, folderStack = [];
+
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]; }); }
+  function fmtBytes(n) {
+    n = Number(n || 0);
+    if (n < 1024) return n + ' B';
+    var u = ['KB','MB','GB','TB'], i = -1;
+    do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
+    return n.toFixed(n >= 100 ? 0 : 1) + ' ' + u[i];
+  }
+  function fmtDate(s) { try { return new Date(s).toLocaleDateString('en-IN', { day:'numeric', month:'short', year:'numeric' }); } catch (e) { return ''; } }
+  function iconFor(mime, isFolder) {
+    if (isFolder) return '📁';
+    if (!mime) return '📄';
+    if (mime.indexOf('image/') === 0) return '🖼️';
+    if (mime.indexOf('video/') === 0) return '🎬';
+    if (mime.indexOf('audio/') === 0) return '🎵';
+    if (mime.indexOf('pdf') >= 0) return '📕';
+    return '📄';
+  }
+
+  // ---- auth + API ----
+  function tokens() {
+    try { return JSON.parse(localStorage.getItem('ninedrive_tokens') || 'null'); } catch (e) { return null; }
+  }
+  function saveTokens(t) { localStorage.setItem('ninedrive_tokens', JSON.stringify(t)); }
+  function clearTokens() { localStorage.removeItem('ninedrive_tokens'); }
+
+  function rawFetch(path, opts) {
+    opts = opts || {};
+    opts.headers = opts.headers || {};
+    opts.headers['ngrok-skip-browser-warning'] = '1';
+    var t = tokens();
+    if (t && t.accessToken) opts.headers['Authorization'] = 'Bearer ' + t.accessToken;
+    return fetch(API + path, opts);
+  }
+  function api(path, opts) {
+    return rawFetch(path, opts).then(function (res) {
+      if (res.status !== 401) return res;
+      var t = tokens();
+      if (!t || !t.refreshToken) return res;
+      return fetch(API + '/auth/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': '1' },
+        body: JSON.stringify({ refreshToken: t.refreshToken })
+      }).then(function (r) {
+        if (!r.ok) { clearTokens(); showLogin('Session expired — sign in again.'); throw new Error('session'); }
+        return r.json();
+      }).then(function (data) {
+        t.accessToken = data.accessToken; saveTokens(t);
+        return rawFetch(path, opts);
+      });
+    }).then(function (res) {
+      return res.text().then(function (text) {
+        var data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (e) { /* non-JSON */ }
+        if (!res.ok) throw new Error((data && data.message) || ('Server error ' + res.status));
+        return data;
+      });
+    });
+  }
+
+  // ---- screens ----
+  function show(id) {
+    ['loginScreen','filesScreen','quotaScreen','backupScreen'].forEach(function (s) {
+      $(s).classList.toggle('hidden', s !== id);
+    });
+  }
+  function showLogin(msg) {
+    show('loginScreen'); $('tabbar').classList.add('hidden');
+    if (msg) { $('loginStatus').textContent = msg; $('loginStatus').className = 'status err'; }
+  }
+  function showApp() {
+    $('tabbar').classList.remove('hidden');
+    switchTab('files');
+  }
+  function switchTab(tab) {
+    document.querySelectorAll('#tabbar button').forEach(function (b) {
+      b.classList.toggle('active', b.dataset.tab === tab);
+    });
+    show(tab + 'Screen');
+    if (tab === 'files') loadFiles();
+    if (tab === 'quota') loadQuota();
+    if (tab === 'backup') loadBackup();
+  }
+  document.querySelectorAll('#tabbar button').forEach(function (b) {
+    b.onclick = function () { switchTab(b.dataset.tab); };
+  });
+
+  $('loginBtn').onclick = function () {
+    var email = $('email').value.trim(), password = $('password').value;
+    if (!email || !password) { $('loginStatus').textContent = 'Enter email and password.'; return; }
+    $('loginBtn').disabled = true;
+    $('loginStatus').textContent = 'Signing in…'; $('loginStatus').className = 'status';
+    fetch(API + '/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': '1' },
+      body: JSON.stringify({ email: email, password: password })
+    }).then(function (res) {
+      return res.text().then(function (text) {
+        var data = null; try { data = JSON.parse(text); } catch (e) {}
+        if (!res.ok) throw new Error((data && data.message) || 'Sign-in failed (' + res.status + ')');
+        saveTokens({ accessToken: data.accessToken, refreshToken: data.refreshToken });
+        $('password').value = '';
+        showApp();
+      });
+    }).catch(function (e) {
+      $('loginStatus').textContent = e.message + ' — is the UserLAnd server running?';
+      $('loginStatus').className = 'status err';
+    }).finally(function () { $('loginBtn').disabled = false; });
+  };
+  $('logoutBtn').onclick = function () { clearTokens(); showLogin('Signed out.'); };
+
+  // ---- files ----
+  function loadFiles() {
+    var q = $('search').value.trim();
+    var filesPath = q ? '/files?q=' + encodeURIComponent(q)
+                      : '/files' + (currentFolder ? '?folderId=' + encodeURIComponent(currentFolder) : '');
+    $('fileList').innerHTML = '<p class="status">Loading…</p>';
+    var foldersP = q ? Promise.resolve({ folders: [] })
+                     : api('/folders' + (currentFolder ? '?parentId=' + encodeURIComponent(currentFolder) : ''));
+    Promise.all([api(filesPath), foldersP]).then(function (r) {
+      var files = r[0].files || [], folders = r[1].folders || [];
+      renderCrumb();
+      if (!files.length && !folders.length) {
+        $('fileList').innerHTML = '<p class="status">Nothing here yet. Upload something!</p>';
+        return;
+      }
+      var html = '';
+      folders.forEach(function (f) {
+        html += '<div class="file" data-folder="' + esc(f.id) + '" data-name="' + esc(f.name) + '">' +
+          '<div class="thumb">' + iconFor(null, true) + '</div><div>' +
+          '<div class="fname">' + esc(f.name) + '</div><div class="fmeta">Folder</div></div></div>';
+      });
+      files.forEach(function (f) {
+        var acct = f.connectedAccount && f.connectedAccount.email ? ' · ' + f.connectedAccount.email : '';
+        html += '<div class="file"><div class="thumb">' + iconFor(f.mimeType) + '</div><div>' +
+          '<div class="fname">' + esc(f.name) + '</div>' +
+          '<div class="fmeta">' + fmtBytes(f.sizeBytes) + ' · ' + fmtDate(f.createdAt) + esc(acct) + '</div></div></div>';
+      });
+      $('fileList').innerHTML = html;
+      document.querySelectorAll('[data-folder]').forEach(function (el) {
+        el.onclick = function () {
+          folderStack.push({ id: currentFolder, name: el.dataset.name });
+          currentFolder = el.dataset.folder;
+          loadFiles();
+        };
+      });
+    }).catch(function (e) {
+      if (e.message !== 'session')
+        $('fileList').innerHTML = '<p class="status err">' + esc(e.message) + ' — is the UserLAnd server running?</p>';
+    });
+  }
+  function renderCrumb() {
+    var c = $('crumb');
+    if (!folderStack.length) { c.classList.add('hidden'); return; }
+    c.classList.remove('hidden');
+    c.innerHTML = '← <b>Back</b> · ' + esc(folderStack[folderStack.length - 1].name);
+    c.onclick = function () {
+      currentFolder = folderStack.pop().id;
+      loadFiles();
+    };
+  }
+  var searchTimer = null;
+  $('search').oninput = function () {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(loadFiles, 400);
+  };
+
+  $('uploadBtn').onclick = function () { $('picker').click(); };
+  $('picker').onchange = function () {
+    var files = Array.prototype.slice.call($('picker').files || []);
+    $('picker').value = '';
+    if (!files.length) return;
+    var form = new FormData();
+    form.append('filesMeta', JSON.stringify(files.map(function (f, i) {
+      return { fieldName: 'file-' + i, fileName: f.name,
+               mimeType: f.type || 'application/octet-stream', sizeBytes: String(f.size),
+               folderId: currentFolder || undefined };
+    })));
+    files.forEach(function (f, i) { form.append('file-' + i, f); });
+    $('uploadBtn').disabled = true;
+    $('uploadStatus').textContent = 'Uploading ' + files.length + ' file(s)…';
+    $('uploadStatus').className = 'status';
+    api('/uploads', { method: 'POST', body: form }).then(function () {
+      $('uploadStatus').textContent = 'Uploaded ✓ — divided across your accounts automatically.';
+      $('uploadStatus').className = 'status ok';
+      loadFiles();
+    }).catch(function (e) {
+      $('uploadStatus').textContent = 'Upload failed: ' + e.message;
+      $('uploadStatus').className = 'status err';
+    }).finally(function () { $('uploadBtn').disabled = false; });
+  };
+
+  // ---- quota ----
+  function loadQuota() {
+    api('/storage/summary').then(function (d) {
+      var total = Number(d.totalBytes), used = Number(d.usedBytes), free = Number(d.availableBytes);
+      var pct = total ? Math.min(100, used / total * 100) : 0;
+      $('quotaCard').innerHTML =
+        '<div class="big">' + fmtBytes(free) + ' free</div>' +
+        '<div class="bar"><div style="width:' + pct.toFixed(1) + '%"></div></div>' +
+        '<p class="status">' + fmtBytes(used) + ' used of ' + fmtBytes(total) + ' total</p>';
+      var html = '<h2>Accounts (' + (d.accounts || []).length + ')</h2>';
+      (d.accounts || []).forEach(function (a) {
+        var t = Number(a.totalBytes || 0), u = Number(a.usedBytes || 0);
+        var p = t ? Math.min(100, u / t * 100) : 0;
+        html += '<div style="padding:8px 0;border-bottom:1px solid #1c1c20">' +
+          '<div class="fname">' + esc(a.email) + '</div>' +
+          '<div class="bar"><div style="width:' + p.toFixed(1) + '%"></div></div>' +
+          '<div class="fmeta">' + fmtBytes(a.availableBytes) + ' free · ' + fmtBytes(u) + ' / ' + fmtBytes(t) + '</div></div>';
+      });
+      $('accountsCard').innerHTML = html;
+    }).catch(function (e) {
+      if (e.message !== 'session')
+        $('quotaCard').innerHTML = '<p class="status err">' + esc(e.message) + ' — is the UserLAnd server running?</p>';
+    });
+  }
+
+  // ---- backup ----
+  function setBackupStatus(msg, cls) {
+    $('backupStatus').textContent = msg;
+    $('backupStatus').className = 'status ' + (cls || '');
+  }
+  function loadBackup() {
+    if (!plugin) { setBackupStatus('Native backup plugin not available (open inside the app).', 'err'); return; }
+    plugin.getSettings().then(function (s) {
+      $('camera').checked = s.camera; $('screenshots').checked = s.screenshots;
+      $('downloads').checked = s.downloads; $('wifiOnly').checked = s.wifiOnly;
+      $('chargingOnly').checked = s.chargingOnly;
+      $('apiKey').placeholder = s.hasApiKey ? 'Backup key saved ✓ (paste to replace)' : 'Paste API key (9d_live_…)';
+      setBackupStatus(s.lastStatus || 'No backup yet.', s.hasApiKey ? 'ok' : '');
+    }).catch(function (e) { setBackupStatus('Could not load: ' + e.message, 'err'); });
+  }
+  function saveBackupSettings(apiKey) {
+    return plugin.saveSettings({
+      apiKey: apiKey || '',
+      camera: $('camera').checked, screenshots: $('screenshots').checked,
+      downloads: $('downloads').checked, wifiOnly: $('wifiOnly').checked,
+      chargingOnly: $('chargingOnly').checked
+    });
+  }
+  $('keyBtn').onclick = function () {
+    if (!plugin) return;
+    $('keyBtn').disabled = true;
+    api('/api-keys', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                       body: JSON.stringify({ name: 'Phone auto backup' }) })
+      .then(function (d) {
+        if (!d || !d.secret) throw new Error('Server did not return a key.');
+        return saveBackupSettings(d.secret);
+      })
+      .then(function () { setBackupStatus('Backup key created & saved encrypted on this phone ✓', 'ok'); loadBackup(); })
+      .catch(function (e) { setBackupStatus('Could not create key: ' + e.message, 'err'); })
+      .finally(function () { $('keyBtn').disabled = false; });
+  };
+  $('saveBtn').onclick = function () {
+    if (!plugin) return;
+    saveBackupSettings($('apiKey').value.trim()).then(function () {
+      $('apiKey').value = '';
+      setBackupStatus('Saved. Auto backup scheduled.', 'ok'); loadBackup();
+    }).catch(function (e) { setBackupStatus('Save failed: ' + e.message, 'err'); });
+  };
+  $('permBtn').onclick = function () {
+    if (plugin) plugin.requestMediaPermissions().then(function () {
+      setBackupStatus('Permission requested — tap Allow.', '');
+    });
+  };
+  $('nowBtn').onclick = function () {
+    if (!plugin) return;
+    plugin.backupNow().then(function () {
+      setBackupStatus('Backup started — watch the notification, then reopen this tab for the result.', 'ok');
+    }).catch(function (e) { setBackupStatus('Could not start: ' + e.message, 'err'); });
+  };
+
+  // ---- boot ----
+  document.addEventListener('DOMContentLoaded', function () {
+    if (window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.NineDriveBackup)
+      plugin = Capacitor.Plugins.NineDriveBackup;
+    if (tokens()) showApp(); else showLogin();
+  });
+</script>
+</body>
+</html>

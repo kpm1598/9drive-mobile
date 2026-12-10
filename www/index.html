@@ -28,8 +28,9 @@
   .ok { color: #4ade80; } .err { color: #f87171; }
   .file { display: flex; gap: 12px; align-items: center; padding: 12px 2px; border-bottom: 1px solid #1c1c20; }
   .file:last-child { border-bottom: 0; }
-  .thumb { width: 42px; height: 42px; border-radius: 10px; background: #1a1a1e; border: 1px solid #26262b;
-           display: flex; align-items: center; justify-content: center; font-size: 19px; flex: none; }
+  .thumb { width: 52px; height: 52px; border-radius: 10px; background: #1a1a1e; border: 1px solid #26262b;
+           display: flex; align-items: center; justify-content: center; font-size: 19px; flex: none; overflow: hidden; }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .fname { font-size: 14px; font-weight: 600; word-break: break-all; }
   .fmeta { font-size: 12px; color: #a1a1aa; margin-top: 2px; word-break: break-all; }
   .bar { height: 8px; border-radius: 99px; background: #232328; overflow: hidden; margin: 10px 0 6px; }
@@ -165,6 +166,8 @@
   var plugin = null;
   var currentFolder = null, folderStack = [];
   var currentFiles = [], viewerIndex = -1, viewerSeq = 0, viewerCache = {};
+  var thumbCache = new Map(), thumbFailed = new Set(), thumbQueue = [], thumbActive = 0;
+  var THUMB_CACHE_MAX = 300, THUMB_CONCURRENT = 4;
 
   function $(id) { return document.getElementById(id); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -225,6 +228,69 @@
         if (!res.ok) throw new Error((data && data.message) || ('Server error ' + res.status));
         return data;
       });
+    });
+  }
+
+  // ---- thumbnails (lazy, Google Photos style) ----
+  function setThumb(el, url) {
+    el.innerHTML = '';
+    var img = document.createElement('img');
+    img.src = url; img.alt = '';
+    el.appendChild(img);
+  }
+  function cacheThumb(id, url) {
+    thumbCache.set(id, url);
+    while (thumbCache.size > THUMB_CACHE_MAX) {
+      var oldest = thumbCache.keys().next().value;
+      URL.revokeObjectURL(thumbCache.get(oldest));
+      thumbCache.delete(oldest);
+    }
+  }
+  function pumpThumbs() {
+    while (thumbActive < THUMB_CONCURRENT && thumbQueue.length) {
+      var job = thumbQueue.shift();
+      thumbActive++;
+      loadThumb(job.el, job.file).then(function () {
+        thumbActive--; pumpThumbs();
+      }, function () {
+        thumbActive--; pumpThumbs();
+      });
+    }
+  }
+  function loadThumb(el, f) {
+    if (thumbCache.has(f.id)) { setThumb(el, thumbCache.get(f.id)); return Promise.resolve(); }
+    if (thumbFailed.has(f.id)) return Promise.resolve();
+    return api('/files/' + encodeURIComponent(f.id) + '/preview-token', { method: 'POST' })
+      .then(function (d) {
+        var path = d.path || new URL(d.url).pathname;
+        return rawFetch(path, {});
+      })
+      .then(function (res) {
+        if (!res.ok) throw new Error('thumb ' + res.status);
+        return res.blob();
+      })
+      .then(function (blob) {
+        var url = URL.createObjectURL(blob);
+        cacheThumb(f.id, url);
+        if (el.isConnected) setThumb(el, url);
+      })
+      .catch(function () { thumbFailed.add(f.id); /* keep placeholder icon */ });
+  }
+  var thumbObserver = ('IntersectionObserver' in window) ? new IntersectionObserver(function (entries) {
+    entries.forEach(function (en) {
+      if (!en.isIntersecting) return;
+      thumbObserver.unobserve(en.target);
+      var f = currentFiles[Number(en.target.dataset.thumb)];
+      if (f) { thumbQueue.push({ el: en.target, file: f }); pumpThumbs(); }
+    });
+  }, { rootMargin: '300px' }) : null;
+  function observeThumbs() {
+    document.querySelectorAll('[data-thumb]').forEach(function (el) {
+      var f = currentFiles[Number(el.dataset.thumb)];
+      if (!f) return;
+      if (thumbCache.has(f.id)) setThumb(el, thumbCache.get(f.id));
+      else if (thumbObserver) thumbObserver.observe(el);
+      else { thumbQueue.push({ el: el, file: f }); pumpThumbs(); }
     });
   }
 
@@ -303,11 +369,14 @@
       currentFiles = files;
       files.forEach(function (f, i) {
         var acct = f.connectedAccount && f.connectedAccount.email ? ' · ' + f.connectedAccount.email : '';
-        html += '<div class="file" data-file="' + i + '"><div class="thumb">' + iconFor(f.mimeType) + '</div><div>' +
+        var isImg = (f.mimeType || '').indexOf('image/') === 0;
+        html += '<div class="file" data-file="' + i + '"><div class="thumb"' +
+          (isImg ? ' data-thumb="' + i + '"' : '') + '>' + iconFor(f.mimeType) + '</div><div>' +
           '<div class="fname">' + esc(f.name) + '</div>' +
           '<div class="fmeta">' + fmtBytes(f.sizeBytes) + ' · ' + fmtDate(f.createdAt) + esc(acct) + '</div></div></div>';
       });
       $('fileList').innerHTML = html;
+      observeThumbs();
       document.querySelectorAll('[data-file]').forEach(function (el) {
         el.onclick = function () { openViewer(Number(el.dataset.file)); };
       });
@@ -375,6 +444,7 @@
   }
   function fetchPreviewBlob(f) {
     if (viewerCache[f.id]) return Promise.resolve(viewerCache[f.id]);
+    if (thumbCache.has(f.id)) return Promise.resolve(thumbCache.get(f.id));
     return api('/files/' + encodeURIComponent(f.id) + '/preview-token', { method: 'POST' })
       .then(function (d) {
         var path = d.path || new URL(d.url).pathname;

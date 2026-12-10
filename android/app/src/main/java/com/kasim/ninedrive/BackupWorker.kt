@@ -38,9 +38,10 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         setForeground(foregroundInfo("Scanning for new files…"))
 
         val done = BackupSettings.uploadedKeys(ctx)
-        val pending = scan(ctx).filter { it.key !in done }
+        val scanned = scan(ctx)
+        val pending = scanned.filter { it.key !in done }
         if (pending.isEmpty()) {
-            BackupSettings.setLastStatus(ctx, "Up to date — checked ${now()}, nothing new.")
+            BackupSettings.setLastStatus(ctx, "Up to date — checked ${now()}, ${scanned.size} files scanned, nothing new.")
             return Result.success()
         }
 
@@ -139,7 +140,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         val wantShots = BackupSettings.screenshots(ctx)
         val wantDownloads = BackupSettings.downloads(ctx)
 
-        fun collect(collection: Uri, pathFilter: (String) -> Boolean) {
+        fun collect(collection: Uri, pathFilter: (String, String) -> Boolean) {
             val projection = arrayOf(
                 MediaStore.MediaColumns._ID,
                 MediaStore.MediaColumns.DISPLAY_NAME,
@@ -161,7 +162,8 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                     val pathCol = c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
                     while (c.moveToNext()) {
                         val path = if (pathCol >= 0) (c.getString(pathCol) ?: "") else ""
-                        if (!pathFilter(path)) continue
+                        val displayName = c.getString(nameCol) ?: ""
+                        if (!pathFilter(path, displayName)) continue
                         val id = c.getLong(idCol)
                         val size = c.getLong(sizeCol)
                         val modified = c.getLong(modCol)
@@ -170,7 +172,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                         items.add(
                             Item(
                                 uri = uri,
-                                name = c.getString(nameCol) ?: "file-$id",
+                                name = displayName.ifBlank { "file-$id" },
                                 size = size,
                                 modified = modified,
                                 mime = c.getString(mimeCol) ?: "application/octet-stream",
@@ -184,17 +186,18 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             }
         }
 
-        val mediaFilter: (String) -> Boolean = { path ->
+        val mediaFilter: (String, String) -> Boolean = { path, name ->
             val p = path.lowercase(Locale.US)
+            val n = name.lowercase(Locale.US)
             (wantCamera && p.contains("dcim/camera")) ||
-                (wantShots && p.contains("screenshots"))
+                (wantShots && (p.contains("screenshot") || n.startsWith("screenshot")))
         }
         if (wantCamera || wantShots) {
             collect(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, mediaFilter)
             collect(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, mediaFilter)
         }
         if (wantDownloads && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            collect(MediaStore.Downloads.EXTERNAL_CONTENT_URI) { true }
+            collect(MediaStore.Downloads.EXTERNAL_CONTENT_URI) { _, _ -> true }
         }
         return items.distinctBy { it.key }
     }

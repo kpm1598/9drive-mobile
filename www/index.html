@@ -186,7 +186,12 @@
       <input type="password" id="apiKey" placeholder="Paste API key (9d_live_…)" autocomplete="off">
       <label class="row"><span>Camera<small>DCIM/Camera photos &amp; videos</small></span><input type="checkbox" id="camera"></label>
       <label class="row"><span>Screenshots<small>Pictures/Screenshots</small></span><input type="checkbox" id="screenshots"></label>
-      <label class="row"><span>Downloads<small>Download folder</small></span><input type="checkbox" id="downloads"></label>
+      <label class="row"><span>Downloads<small>Download folder files</small></span><input type="checkbox" id="downloads"></label>
+      <label class="row"><span>WhatsApp<small>WhatsApp photos &amp; videos</small></span><input type="checkbox" id="whatsapp"></label>
+      <label class="row"><span>Telegram<small>Telegram photos &amp; videos</small></span><input type="checkbox" id="telegram"></label>
+      <label class="row"><span>Pictures<small>Other Pictures folders (Instagram etc.)</small></span><input type="checkbox" id="pictures"></label>
+      <label class="row"><span>Movies<small>Movies folder videos</small></span><input type="checkbox" id="movies"></label>
+      <label class="row"><span>All photos &amp; videos<small>Everything on this phone, all folders</small></span><input type="checkbox" id="allMedia"></label>
       <label class="row"><span>Wi-Fi only<small>Never use mobile data</small></span><input type="checkbox" id="wifiOnly"></label>
       <label class="row"><span>Charging only<small>Only while plugged in</small></span><input type="checkbox" id="chargingOnly"></label>
       <button class="primary" id="saveBtn">Save settings</button>
@@ -1066,6 +1071,9 @@
     plugin.getSettings().then(function (s) {
       $('camera').checked = s.camera; $('screenshots').checked = s.screenshots;
       $('downloads').checked = s.downloads; $('wifiOnly').checked = s.wifiOnly;
+      $('whatsapp').checked = !!s.whatsapp; $('telegram').checked = !!s.telegram;
+      $('pictures').checked = !!s.pictures; $('movies').checked = !!s.movies;
+      $('allMedia').checked = !!s.allMedia;
       $('chargingOnly').checked = s.chargingOnly;
       $('apiKey').placeholder = s.hasApiKey ? 'Backup key saved ✓ (paste to replace)' : 'Paste API key (9d_live_…)';
       setBackupStatus(s.lastStatus || 'No backup yet.', s.hasApiKey ? 'ok' : '');
@@ -1076,6 +1084,9 @@
       apiKey: apiKey || '',
       camera: $('camera').checked, screenshots: $('screenshots').checked,
       downloads: $('downloads').checked, wifiOnly: $('wifiOnly').checked,
+      whatsapp: $('whatsapp').checked, telegram: $('telegram').checked,
+      pictures: $('pictures').checked, movies: $('movies').checked,
+      allMedia: $('allMedia').checked,
       chargingOnly: $('chargingOnly').checked
     });
   }

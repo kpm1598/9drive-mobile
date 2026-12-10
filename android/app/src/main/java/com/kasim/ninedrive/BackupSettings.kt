@@ -32,12 +32,19 @@ object BackupSettings {
     fun camera(ctx: Context) = plain(ctx).getBoolean("camera", true)
     fun screenshots(ctx: Context) = plain(ctx).getBoolean("screenshots", true)
     fun downloads(ctx: Context) = plain(ctx).getBoolean("downloads", false)
+    fun whatsapp(ctx: Context) = plain(ctx).getBoolean("whatsapp", false)
+    fun telegram(ctx: Context) = plain(ctx).getBoolean("telegram", false)
+    fun pictures(ctx: Context) = plain(ctx).getBoolean("pictures", false)
+    fun movies(ctx: Context) = plain(ctx).getBoolean("movies", false)
+    fun allMedia(ctx: Context) = plain(ctx).getBoolean("all_media", false)
     fun wifiOnly(ctx: Context) = plain(ctx).getBoolean("wifi_only", true)
     fun chargingOnly(ctx: Context) = plain(ctx).getBoolean("charging_only", false)
 
     fun saveToggles(
         ctx: Context, camera: Boolean, screenshots: Boolean, downloads: Boolean,
-        wifiOnly: Boolean, chargingOnly: Boolean
+        wifiOnly: Boolean, chargingOnly: Boolean,
+        whatsapp: Boolean = false, telegram: Boolean = false,
+        pictures: Boolean = false, movies: Boolean = false, allMedia: Boolean = false
     ) {
         plain(ctx).edit()
             .putBoolean("camera", camera)
@@ -45,6 +52,11 @@ object BackupSettings {
             .putBoolean("downloads", downloads)
             .putBoolean("wifi_only", wifiOnly)
             .putBoolean("charging_only", chargingOnly)
+            .putBoolean("whatsapp", whatsapp)
+            .putBoolean("telegram", telegram)
+            .putBoolean("pictures", pictures)
+            .putBoolean("movies", movies)
+            .putBoolean("all_media", allMedia)
             .apply()
     }
 

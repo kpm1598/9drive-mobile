@@ -19,6 +19,11 @@ class BackupPlugin : Plugin() {
         ret.put("camera", BackupSettings.camera(ctx))
         ret.put("screenshots", BackupSettings.screenshots(ctx))
         ret.put("downloads", BackupSettings.downloads(ctx))
+        ret.put("whatsapp", BackupSettings.whatsapp(ctx))
+        ret.put("telegram", BackupSettings.telegram(ctx))
+        ret.put("pictures", BackupSettings.pictures(ctx))
+        ret.put("movies", BackupSettings.movies(ctx))
+        ret.put("allMedia", BackupSettings.allMedia(ctx))
         ret.put("wifiOnly", BackupSettings.wifiOnly(ctx))
         ret.put("chargingOnly", BackupSettings.chargingOnly(ctx))
         ret.put("lastStatus", BackupSettings.lastStatus(ctx))
@@ -36,7 +41,12 @@ class BackupPlugin : Plugin() {
             screenshots = call.getBoolean("screenshots", true) ?: true,
             downloads = call.getBoolean("downloads", false) ?: false,
             wifiOnly = call.getBoolean("wifiOnly", true) ?: true,
-            chargingOnly = call.getBoolean("chargingOnly", false) ?: false
+            chargingOnly = call.getBoolean("chargingOnly", false) ?: false,
+            whatsapp = call.getBoolean("whatsapp", false) ?: false,
+            telegram = call.getBoolean("telegram", false) ?: false,
+            pictures = call.getBoolean("pictures", false) ?: false,
+            movies = call.getBoolean("movies", false) ?: false,
+            allMedia = call.getBoolean("allMedia", false) ?: false
         )
         BackupScheduler.schedule(ctx)
         call.resolve()

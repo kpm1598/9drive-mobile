@@ -200,6 +200,11 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         val wantCamera = BackupSettings.camera(ctx)
         val wantShots = BackupSettings.screenshots(ctx)
         val wantDownloads = BackupSettings.downloads(ctx)
+        val wantWhatsApp = BackupSettings.whatsapp(ctx)
+        val wantTelegram = BackupSettings.telegram(ctx)
+        val wantPictures = BackupSettings.pictures(ctx)
+        val wantMovies = BackupSettings.movies(ctx)
+        val wantAllMedia = BackupSettings.allMedia(ctx)
 
         fun collect(collection: Uri, pathFilter: (String, String) -> Boolean) {
             val projection = arrayOf(
@@ -250,10 +255,16 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         val mediaFilter: (String, String) -> Boolean = { path, name ->
             val p = path.lowercase(Locale.US)
             val n = name.lowercase(Locale.US)
-            (wantCamera && p.contains("dcim/camera")) ||
-                (wantShots && (p.contains("screenshot") || n.startsWith("screenshot")))
+            wantAllMedia ||
+                (wantCamera && p.contains("dcim/camera")) ||
+                (wantShots && (p.contains("screenshot") || n.startsWith("screenshot"))) ||
+                (wantWhatsApp && p.contains("whatsapp")) ||
+                (wantTelegram && p.contains("telegram")) ||
+                (wantPictures && p.startsWith("pictures/") && !p.contains("screenshot")) ||
+                (wantMovies && (p.startsWith("movies/") || p.contains("/movies/")))
         }
-        if (wantCamera || wantShots) {
+        if (wantAllMedia || wantCamera || wantShots || wantWhatsApp ||
+            wantTelegram || wantPictures || wantMovies) {
             collect(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, mediaFilter)
             collect(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, mediaFilter)
         }

@@ -65,6 +65,19 @@
   .varrow:active { background: rgba(255,255,255,.25); }
   .varrow:disabled { opacity: .25; }
   #viewerPrev { left: 8px; } #viewerNext { right: 8px; }
+  .chips { display: flex; gap: 8px; margin: 2px 0 12px; flex-wrap: wrap; }
+  .chip { border: 1px solid #2c2c32; background: #121214; color: #d4d4d8; border-radius: 99px;
+          padding: 8px 14px; font-size: 13px; font-weight: 600; }
+  .chip.active { background: #0b57d0; border-color: #0b57d0; color: #fff; }
+  .chip .badge { background: #fafafa; color: #0a0a0b; border-radius: 99px; padding: 0 6px; margin-left: 4px; font-size: 11px; }
+  #filterPanel { margin-bottom: 12px; }
+  #filterPanel label { display: block; font-size: 12px; color: #a1a1aa; margin: 10px 0 4px; font-weight: 600; }
+  #filterPanel select { width: 100%; padding: 11px; border-radius: 10px; border: 1px solid #2c2c32;
+                        background: #0a0a0b; color: #fafafa; font-size: 14px; }
+  .starBtn { margin-left: auto; background: none; border: 0; color: #71717a; font-size: 21px;
+             padding: 6px 2px 6px 10px; flex: none; line-height: 1; }
+  .starBtn.on { color: #facc15; }
+  #viewerStar.on { color: #facc15; }
   #viewerBottom { padding: 10px 16px calc(12px + env(safe-area-inset-bottom)); text-align: center;
                   color: #a1a1aa; font-size: 13px; position: absolute; bottom: 0; left: 0; right: 0;
                   background: linear-gradient(transparent, rgba(0,0,0,.75)); }
@@ -94,6 +107,23 @@
     <h1>Files</h1>
     <p class="sub" id="filesSub">All files across your accounts</p>
     <input type="search" id="search" placeholder="Search files…">
+    <div class="chips">
+      <button class="chip" id="recentsBtn">🕐 Recents</button>
+      <button class="chip" id="starredBtn">★ Favorites</button>
+      <button class="chip" id="filtersBtn">Filters</button>
+    </div>
+    <div class="card hidden" id="filterPanel">
+      <label for="fType">Type</label>
+      <select id="fType"><option value="all">All types</option><option value="image">Images</option><option value="video">Videos</option><option value="document">Documents</option><option value="other">Other</option></select>
+      <label for="fAccount">Account</label>
+      <select id="fAccount"><option value="all">All accounts</option></select>
+      <label for="fDate">Date</label>
+      <select id="fDate"><option value="all">All time</option><option value="today">Today</option><option value="week">This week</option><option value="month">This month</option></select>
+      <label for="fSort">Sort</label>
+      <select id="fSort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="name">Name A–Z</option><option value="largest">Largest first</option><option value="smallest">Smallest first</option></select>
+      <p class="status" id="filterCount" style="margin-top:12px"></p>
+      <button class="ghost" id="clearFiltersBtn">Clear filters</button>
+    </div>
     <div class="crumb hidden" id="crumb"></div>
     <div class="card" id="fileList"><p class="status">Loading…</p></div>
     <input type="file" id="picker" multiple class="hidden">
@@ -148,6 +178,7 @@
   <div id="viewerTop">
     <button class="vbtn" id="viewerClose" aria-label="Close">←</button>
     <div class="vtitle"><div id="viewerName"></div><div id="viewerMeta"></div></div>
+    <button class="vbtn" id="viewerStar" aria-label="Star">☆</button>
     <button class="vbtn" id="viewerDownload" aria-label="Download">⬇</button>
   </div>
   <div id="viewerStage">
@@ -165,7 +196,9 @@
   var API = 'https://whacky-dwindle-overfull.ngrok-free.dev/api';
   var plugin = null;
   var currentFolder = null, folderStack = [];
-  var currentFiles = [], viewerIndex = -1, viewerSeq = 0, viewerCache = {};
+  var currentFiles = [], allFiles = [], currentFolders = [], viewerIndex = -1, viewerSeq = 0, viewerCache = {};
+  var viewMode = null; // null | 'recents' | 'starred'
+  var filters = { type: 'all', account: 'all', date: 'all', sort: 'newest' };
   var thumbCache = new Map(), thumbFailed = new Set(), thumbQueue = [], thumbActive = 0;
   var THUMB_CACHE_MAX = 300, THUMB_CONCURRENT = 4;
 
@@ -354,44 +387,172 @@
     var foldersP = q ? Promise.resolve({ folders: [] })
                      : api('/folders' + (currentFolder ? '?parentId=' + encodeURIComponent(currentFolder) : ''));
     Promise.all([api(filesPath), foldersP]).then(function (r) {
-      var files = r[0].files || [], folders = r[1].folders || [];
+      allFiles = r[0].files || []; currentFolders = r[1].folders || [];
       renderCrumb();
-      if (!files.length && !folders.length) {
-        $('fileList').innerHTML = '<p class="status">Nothing here yet. Upload something!</p>';
-        return;
-      }
-      var html = '';
-      folders.forEach(function (f) {
-        html += '<div class="file" data-folder="' + esc(f.id) + '" data-name="' + esc(f.name) + '">' +
-          '<div class="thumb">' + iconFor(null, true) + '</div><div>' +
-          '<div class="fname">' + esc(f.name) + '</div><div class="fmeta">Folder</div></div></div>';
-      });
-      currentFiles = files;
-      files.forEach(function (f, i) {
-        var acct = f.connectedAccount && f.connectedAccount.email ? ' · ' + f.connectedAccount.email : '';
-        var isImg = (f.mimeType || '').indexOf('image/') === 0;
-        html += '<div class="file" data-file="' + i + '"><div class="thumb"' +
-          (isImg ? ' data-thumb="' + i + '"' : '') + '>' + iconFor(f.mimeType) + '</div><div>' +
-          '<div class="fname">' + esc(f.name) + '</div>' +
-          '<div class="fmeta">' + fmtBytes(f.sizeBytes) + ' · ' + fmtDate(f.createdAt) + esc(acct) + '</div></div></div>';
-      });
-      $('fileList').innerHTML = html;
-      observeThumbs();
-      document.querySelectorAll('[data-file]').forEach(function (el) {
-        el.onclick = function () { openViewer(Number(el.dataset.file)); };
-      });
-      document.querySelectorAll('[data-folder]').forEach(function (el) {
-        el.onclick = function () {
-          folderStack.push({ id: currentFolder, name: el.dataset.name });
-          currentFolder = el.dataset.folder;
-          loadFiles();
-        };
-      });
+      populateAccountFilter();
+      renderFiles();
     }).catch(function (e) {
       if (e.message !== 'session')
         $('fileList').innerHTML = '<p class="status err">' + esc(e.message) + ' — is the UserLAnd server running?</p>';
     });
   }
+  function isDocMime(mime) {
+    return mime.indexOf('pdf') >= 0 || mime.indexOf('text/') === 0 || mime.indexOf('msword') >= 0 ||
+      mime.indexOf('officedocument') >= 0 || mime.indexOf('opendocument') >= 0 || mime.indexOf('rtf') >= 0;
+  }
+  function activeFilterCount() {
+    var n = 0;
+    if (filters.type !== 'all') n++;
+    if (filters.account !== 'all') n++;
+    if (filters.date !== 'all') n++;
+    if (filters.sort !== 'newest') n++;
+    return n;
+  }
+  function visibleFiles() {
+    var list = allFiles.filter(function (f) {
+      var mime = f.mimeType || '';
+      if (viewMode === 'starred' && !f.starred) return false;
+      if (filters.type === 'image' && mime.indexOf('image/') !== 0) return false;
+      if (filters.type === 'video' && mime.indexOf('video/') !== 0) return false;
+      if (filters.type === 'document' && !isDocMime(mime)) return false;
+      if (filters.type === 'other' && (mime.indexOf('image/') === 0 || mime.indexOf('video/') === 0 || isDocMime(mime))) return false;
+      if (filters.account !== 'all' && (!f.connectedAccount || f.connectedAccount.email !== filters.account)) return false;
+      if (filters.date !== 'all') {
+        var created = new Date(f.createdAt).getTime(), now = new Date();
+        var start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+        if (filters.date === 'week') start -= 6 * 86400000;
+        if (filters.date === 'month') start = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+        if (!(created >= start)) return false;
+      }
+      return true;
+    });
+    var sort = viewMode === 'recents' ? 'newest' : filters.sort;
+    list.sort(function (a, b) {
+      if (sort === 'oldest') return new Date(a.createdAt) - new Date(b.createdAt);
+      if (sort === 'name') return String(a.name || '').localeCompare(String(b.name || ''));
+      if (sort === 'largest') return Number(b.sizeBytes || 0) - Number(a.sizeBytes || 0);
+      if (sort === 'smallest') return Number(a.sizeBytes || 0) - Number(b.sizeBytes || 0);
+      return new Date(b.createdAt) - new Date(a.createdAt);
+    });
+    return list;
+  }
+  function populateAccountFilter() {
+    var sel = $('fAccount'), seen = {};
+    allFiles.forEach(function (f) {
+      if (f.connectedAccount && f.connectedAccount.email) seen[f.connectedAccount.email] = true;
+    });
+    var accounts = Object.keys(seen).sort();
+    sel.innerHTML = '<option value="all">All accounts</option>' + accounts.map(function (a) {
+      return '<option value="' + esc(a) + '">' + esc(a) + '</option>';
+    }).join('');
+    sel.value = seen[filters.account] ? filters.account : 'all';
+    filters.account = sel.value;
+  }
+  function updateFilterUI() {
+    $('recentsBtn').classList.toggle('active', viewMode === 'recents');
+    $('starredBtn').classList.toggle('active', viewMode === 'starred');
+    var n = activeFilterCount();
+    $('filtersBtn').innerHTML = 'Filters' + (n ? '<span class="badge">' + n + '</span>' : '');
+    $('filtersBtn').classList.toggle('active', n > 0);
+    $('filterCount').textContent = currentFiles.length + ' of ' + allFiles.length + ' files';
+    $('filesSub').textContent = viewMode === 'starred' ? 'Your starred favorites'
+      : viewMode === 'recents' ? 'Recently added, newest first'
+      : 'All files across your accounts';
+  }
+  function renderFiles() {
+    currentFiles = visibleFiles();
+    var showFolders = !viewMode && activeFilterCount() === 0 && !$('search').value.trim();
+    if (!currentFiles.length && !(showFolders && currentFolders.length)) {
+      $('fileList').innerHTML = '<p class="status">' +
+        (viewMode === 'starred' ? 'No starred files yet. Tap ☆ on a file to favorite it.'
+         : allFiles.length ? 'No files match these filters.' : 'Nothing here yet. Upload something!') + '</p>';
+      updateFilterUI();
+      return;
+    }
+    var html = '';
+    if (showFolders) currentFolders.forEach(function (f) {
+      html += '<div class="file" data-folder="' + esc(f.id) + '" data-name="' + esc(f.name) + '">' +
+        '<div class="thumb">' + iconFor(null, true) + '</div><div>' +
+        '<div class="fname">' + esc(f.name) + '</div><div class="fmeta">Folder</div></div></div>';
+    });
+    currentFiles.forEach(function (f, i) {
+      var acct = f.connectedAccount && f.connectedAccount.email ? ' · ' + f.connectedAccount.email : '';
+      var isImg = (f.mimeType || '').indexOf('image/') === 0;
+      html += '<div class="file" data-file="' + i + '"><div class="thumb"' +
+        (isImg ? ' data-thumb="' + i + '"' : '') + '>' + iconFor(f.mimeType) + '</div><div>' +
+        '<div class="fname">' + esc(f.name) + '</div>' +
+        '<div class="fmeta">' + fmtBytes(f.sizeBytes) + ' · ' + fmtDate(f.createdAt) + esc(acct) + '</div></div>' +
+        '<button class="starBtn' + (f.starred ? ' on' : '') + '" data-star="' + i + '" aria-label="Star">' +
+        (f.starred ? '★' : '☆') + '</button></div>';
+    });
+    $('fileList').innerHTML = html;
+    observeThumbs();
+    document.querySelectorAll('[data-file]').forEach(function (el) {
+      el.onclick = function () { openViewer(Number(el.dataset.file)); };
+    });
+    document.querySelectorAll('[data-star]').forEach(function (el) {
+      el.onclick = function (e) {
+        e.stopPropagation();
+        toggleStar(currentFiles[Number(el.dataset.star)]);
+      };
+    });
+    document.querySelectorAll('[data-folder]').forEach(function (el) {
+      el.onclick = function () {
+        folderStack.push({ id: currentFolder, name: el.dataset.name });
+        currentFolder = el.dataset.folder;
+        loadFiles();
+      };
+    });
+    updateFilterUI();
+  }
+  function toggleStar(f) {
+    if (!f) return;
+    var next = !f.starred;
+    f.starred = next; // optimistic; same object in allFiles/currentFiles
+    syncStarUI(f);
+    api('/files/' + encodeURIComponent(f.id) + '/star', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ starred: next })
+    }).then(function () {
+      if ($('viewer').classList.contains('hidden')) renderFiles();
+    }).catch(function (e) {
+      f.starred = !next; // rollback
+      syncStarUI(f);
+      if ($('viewer').classList.contains('hidden')) renderFiles();
+      $('uploadStatus').textContent = 'Could not update star: ' + e.message;
+      $('uploadStatus').className = 'status err';
+    });
+  }
+  function syncStarUI(f) {
+    var vf = currentFiles[viewerIndex];
+    if (vf && vf.id === f.id) {
+      $('viewerStar').textContent = f.starred ? '★' : '☆';
+      $('viewerStar').classList.toggle('on', !!f.starred);
+    }
+  }
+  $('recentsBtn').onclick = function () {
+    viewMode = viewMode === 'recents' ? null : 'recents';
+    renderFiles();
+  };
+  $('starredBtn').onclick = function () {
+    viewMode = viewMode === 'starred' ? null : 'starred';
+    renderFiles();
+  };
+  $('filtersBtn').onclick = function () { $('filterPanel').classList.toggle('hidden'); };
+  ['fType','fAccount','fDate','fSort'].forEach(function (id) {
+    $(id).onchange = function () {
+      filters.type = $('fType').value; filters.account = $('fAccount').value;
+      filters.date = $('fDate').value; filters.sort = $('fSort').value;
+      renderFiles();
+    };
+  });
+  $('clearFiltersBtn').onclick = function () {
+    filters = { type: 'all', account: 'all', date: 'all', sort: 'newest' };
+    viewMode = null;
+    $('fType').value = 'all'; $('fAccount').value = 'all';
+    $('fDate').value = 'all'; $('fSort').value = 'newest';
+    renderFiles();
+  };
   function renderCrumb() {
     var c = $('crumb');
     if (!folderStack.length) { c.classList.add('hidden'); return; }
@@ -483,6 +644,7 @@
     Object.keys(viewerCache).forEach(function (k) { URL.revokeObjectURL(viewerCache[k]); });
     viewerCache = {};
     viewerIndex = -1;
+    renderFiles();
     if (!fromPop) { try { history.back(); } catch (e) {} }
   }
   function stepViewer(d) {
@@ -499,6 +661,7 @@
     $('viewerMeta').textContent = fmtBytes(f.sizeBytes) + ' · ' + fmtDate(f.createdAt) +
       (f.connectedAccount && f.connectedAccount.email ? ' · ' + f.connectedAccount.email : '');
     $('viewerCounter').textContent = (viewerIndex + 1) + ' / ' + currentFiles.length;
+    syncStarUI(f);
     $('viewerPrev').disabled = viewerIndex <= 0;
     $('viewerNext').disabled = viewerIndex >= currentFiles.length - 1;
     var kind = viewerKind(f);
@@ -532,6 +695,7 @@
     });
   }
   $('viewerClose').onclick = function () { closeViewer(false); };
+  $('viewerStar').onclick = function () { toggleStar(currentFiles[viewerIndex]); };
   $('viewerPrev').onclick = function (e) { e.stopPropagation(); stepViewer(-1); };
   $('viewerNext').onclick = function (e) { e.stopPropagation(); stepViewer(1); };
   $('viewerStage').onclick = function (e) {

@@ -7,10 +7,49 @@
 <style>
   * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
   body { background: #0a0a0b; color: #fafafa; font-family: system-ui, -apple-system, Roboto, sans-serif; }
-  #app { padding: 20px 18px 96px; max-width: 640px; margin: 0 auto; }
+  #app { padding: 0 0 110px; max-width: 640px; margin: 0 auto; }
+  .pad { padding: 20px 18px 0; }
+  /* Google Photos style: grid first, minimal chrome */
+  #topbar { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 10px;
+            padding: calc(10px + env(safe-area-inset-top)) 12px 8px;
+            background: rgba(10,10,11,.92); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+  .brandLogo { width: 34px; height: 34px; border-radius: 10px; flex: none;
+               background: linear-gradient(135deg,#0b57d0,#7c3aed); color: #fff;
+               display: flex; align-items: center; justify-content: center; font-size: 19px; font-weight: 800; }
+  .brandText { flex: 1; min-width: 0; }
+  .brandName { font-size: 17px; font-weight: 700; line-height: 1.15; }
+  #filesSub { color: #a1a1aa; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .iconBtn { width: 40px; height: 40px; border-radius: 50%; border: 0; flex: none;
+             background: #1c1c20; color: #fafafa; font-size: 17px;
+             display: flex; align-items: center; justify-content: center; }
+  .iconBtn:active { background: #2c2c32; }
+  .iconBtn:disabled { opacity: .5; }
+  #searchWrap { padding: 2px 12px 8px; }
+  #searchWrap.hidden { display: none; }
+  #searchWrap input[type="search"] { margin: 0; border-radius: 99px; background: #1f1f23;
+                                     border-color: transparent; padding: 12px 18px; }
+  #uploadFab { position: fixed; right: 16px; bottom: calc(92px + env(safe-area-inset-bottom)); z-index: 35;
+               width: 56px; height: 56px; border-radius: 18px; border: 0; background: #0b57d0; color: #fff;
+               font-size: 30px; font-weight: 400; line-height: 1; box-shadow: 0 6px 20px rgba(0,0,0,.55); }
+  #uploadFab:active { background: #0842a0; }
+  #uploadFab:disabled { opacity: .5; }
+  #uploadStatus { position: fixed; left: 50%; transform: translateX(-50%); z-index: 36; max-width: calc(100vw - 32px);
+                  bottom: calc(158px + env(safe-area-inset-bottom)); background: #26262c; color: #fafafa;
+                  padding: 10px 16px; border-radius: 99px; font-size: 13px; text-align: center;
+                  box-shadow: 0 6px 20px rgba(0,0,0,.5); pointer-events: none; }
+  #uploadStatus:empty { display: none; }
+  #fileList { padding: 0 2px; }
+  .emptyCard, .errorCard { margin: 28px 16px; background: #121214; border: 1px solid #232328;
+                           border-radius: 18px; padding: 26px 20px; text-align: center; }
+  .errorCard .errIcon { font-size: 34px; margin-bottom: 10px; }
+  .errorCard h3, .emptyCard h3 { font-size: 16px; margin-bottom: 6px; }
+  .errorCard p, .emptyCard p { color: #a1a1aa; font-size: 13px; line-height: 1.55; margin-bottom: 16px; }
+  .retryBtn { border: 0; border-radius: 99px; background: #0b57d0; color: #fff;
+              padding: 11px 28px; font-size: 14px; font-weight: 700; }
+  .loadingPad { padding: 22px 16px; }
   .logo { width: 64px; height: 64px; border-radius: 16px; background: #17171a; border: 1px solid #26262b;
           display: flex; align-items: center; justify-content: center; font-size: 36px; font-weight: 800; }
-  h1 { font-size: 26px; margin: 14px 0 4px; } h2 { font-size: 17px; margin-bottom: 12px; }
+  h1 { font-size: 22px; margin: 14px 0 4px; } h2 { font-size: 17px; margin-bottom: 12px; }
   .sub { color: #a1a1aa; font-size: 14px; margin-bottom: 22px; line-height: 1.5; }
   .card { background: #121214; border: 1px solid #232328; border-radius: 14px; padding: 18px; margin-bottom: 14px; }
   button.primary { width: 100%; padding: 15px; border: 0; border-radius: 12px; background: #fafafa;
@@ -26,7 +65,7 @@
   input[type="checkbox"] { width: 22px; height: 22px; accent-color: #fafafa; flex: none; }
   .status { color: #a1a1aa; font-size: 13px; line-height: 1.55; }
   .ok { color: #4ade80; } .err { color: #f87171; }
-  .file { display: flex; gap: 12px; align-items: center; padding: 12px 2px; border-bottom: 1px solid #1c1c20; }
+  .file { display: flex; gap: 12px; align-items: center; padding: 10px 14px; border-bottom: 1px solid #1c1c20; }
   .file:last-child { border-bottom: 0; }
   .thumb { width: 52px; height: 52px; border-radius: 10px; background: #1a1a1e; border: 1px solid #26262b;
            display: flex; align-items: center; justify-content: center; font-size: 19px; flex: none; overflow: hidden; }
@@ -36,14 +75,16 @@
   .bar { height: 8px; border-radius: 99px; background: #232328; overflow: hidden; margin: 10px 0 6px; }
   .bar > div { height: 100%; background: #fafafa; border-radius: 99px; }
   .big { font-size: 30px; font-weight: 800; }
-  nav { position: fixed; left: 0; right: 0; bottom: 0; background: #101012; border-top: 1px solid #232328;
-        display: flex; padding-bottom: env(safe-area-inset-bottom); }
-  nav button { flex: 1; background: none; border: 0; color: #a1a1aa; padding: 13px 0 11px; font-size: 13px; font-weight: 600; }
+  nav { position: fixed; left: 14px; right: 14px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 34;
+        background: rgba(23,23,26,.94); border: 1px solid #2c2c32; border-radius: 99px;
+        backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+        display: flex; padding: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+  nav button { flex: 1; background: none; border: 0; color: #a1a1aa; padding: 4px 0; font-size: 13px; font-weight: 600; }
   nav button.active { color: #fff; }
-  nav button span { display: inline-block; padding: 5px 16px; border-radius: 99px; }
+  nav button span { display: block; padding: 9px 6px; border-radius: 99px; }
   nav button.active span { background: #0b57d0; }
   .hidden { display: none; }
-  .crumb { color: #a1a1aa; font-size: 13px; margin-bottom: 10px; }
+  .crumb { color: #a1a1aa; font-size: 13px; padding: 4px 14px 10px; cursor: pointer; }
   .crumb b { color: #fafafa; }
 
   .file { cursor: pointer; }
@@ -67,12 +108,16 @@
   .varrow:active { background: rgba(255,255,255,.25); }
   .varrow:disabled { opacity: .25; }
   #viewerPrev { left: 8px; } #viewerNext { right: 8px; }
-  .chips { display: flex; gap: 8px; margin: 2px 0 12px; flex-wrap: wrap; }
-  .chip { border: 1px solid #2c2c32; background: #121214; color: #d4d4d8; border-radius: 99px;
-          padding: 8px 14px; font-size: 13px; font-weight: 600; }
-  .chip.active { background: #0b57d0; border-color: #0b57d0; color: #fff; }
+  .chips { display: flex; gap: 8px; padding: 2px 12px 10px; flex-wrap: nowrap;
+           overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip { flex: none; border: 1px solid transparent; background: #1c1c20; color: #d4d4d8; border-radius: 99px;
+          padding: 7px 14px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .chip.active { background: #d3e3fd; border-color: #d3e3fd; color: #0842a0; }
   .chip .badge { background: #fafafa; color: #0a0a0b; border-radius: 99px; padding: 0 6px; margin-left: 4px; font-size: 11px; }
-  #filterPanel { margin-bottom: 12px; }
+  #filterPanel, #newFolderPanel { margin: 0 12px 12px; }
+  #newFolderPanel label { display: block; font-size: 12px; color: #a1a1aa; margin-bottom: 6px; font-weight: 600; }
+  #newFolderName { width: 100%; padding: 12px; border-radius: 10px; border: 1px solid #2c2c32; background: #0a0a0b; color: #fafafa; font-size: 15px; }
   #filterPanel label { display: block; font-size: 12px; color: #a1a1aa; margin: 10px 0 4px; font-weight: 600; }
   #filterPanel select { width: 100%; padding: 11px; border-radius: 10px; border: 1px solid #2c2c32;
                         background: #0a0a0b; color: #fafafa; font-size: 14px; }
@@ -80,12 +125,15 @@
              padding: 6px 2px 6px 10px; flex: none; line-height: 1; }
   .starBtn.on { color: #facc15; }
   #viewerStar.on { color: #facc15; }
-  .dateHead { font-size: 15px; font-weight: 700; margin: 18px 0 8px; }
-  .dateHead:first-child { margin-top: 2px; }
-  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; }
+  .dateHead { font-size: 14px; font-weight: 700; padding: 16px 12px 8px; }
+  .dateHead:first-child { padding-top: 4px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; }
   .tile { position: relative; aspect-ratio: 1; background: #1a1a1e; overflow: hidden; cursor: pointer; }
   .tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .tile .tileIcon { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 30px; }
+  .tile .tileName { position: absolute; left: 0; right: 0; bottom: 0; padding: 12px 6px 4px; font-size: 10px;
+                    color: #d4d4d8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+                    background: linear-gradient(transparent, rgba(0,0,0,.7)); }
   .tile .tileStar { position: absolute; right: 5px; bottom: 3px; color: #facc15; font-size: 15px; text-shadow: 0 1px 4px #000; }
   .tile.selected::after, .file.selected::after { content: '✓'; position: absolute; top: 6px; left: 6px; width: 24px; height: 24px;
     border-radius: 50%; background: #0b57d0; color: #fff; font-size: 14px; font-weight: 800;
@@ -112,7 +160,7 @@
 <div id="app">
 
   <!-- LOGIN -->
-  <section id="loginScreen">
+  <section id="loginScreen" class="pad">
     <div class="logo">9</div>
     <h1>9Drive</h1>
     <p class="sub">Your pooled Google Drive storage, as its own app.
@@ -129,20 +177,27 @@
 
   <!-- FILES -->
   <section id="filesScreen" class="hidden">
-    <h1>Photos</h1>
-    <p class="sub" id="filesSub">All files across your accounts</p>
-    <input type="search" id="search" placeholder="Search files…">
+    <header id="topbar">
+      <div class="brandLogo">9</div>
+      <div class="brandText">
+        <div class="brandName">9Drive</div>
+        <div id="filesSub">All files across your accounts</div>
+      </div>
+      <button class="iconBtn" id="searchToggleBtn" aria-label="Search">🔍</button>
+      <button class="iconBtn" id="uploadBtn" aria-label="Upload files">⬆</button>
+    </header>
+    <div id="searchWrap" class="hidden">
+      <input type="search" id="search" placeholder="Search files…">
+    </div>
     <div class="chips" id="collectionChips">
       <button class="chip" data-collection="photos">🖼️ Photos</button>
       <button class="chip" data-collection="albums">📁 Albums</button>
       <button class="chip" data-collection="documents">📄 Documents</button>
       <button class="chip" data-collection="screenshots">📱 Screenshots</button>
       <button class="chip" data-collection="favorites">★ Favorites</button>
-    </div>
-    <div class="chips">
       <button class="chip" id="recentsBtn">🕐 Recents</button>
       <button class="chip" id="filtersBtn">⚙ Filters</button>
-      <button class="chip" id="newFolderBtn">📁＋ New Folder</button>
+      <button class="chip" id="newFolderBtn">＋ New Folder</button>
     </div>
     <div class="card hidden" id="filterPanel">
       <label for="fType">Type</label>
@@ -164,14 +219,14 @@
       <button class="ghost" id="cancelFolderBtn" style="margin-top:8px">Cancel</button>
     </div>
     <div class="crumb hidden" id="crumb"></div>
-    <div class="card" id="fileList"><p class="status">Loading…</p></div>
+    <div id="fileList"><p class="status loadingPad">Loading…</p></div>
     <input type="file" id="picker" multiple class="hidden">
-    <button class="primary" id="uploadBtn">Upload files</button>
-    <p class="status" id="uploadStatus" style="margin-top:10px"></p>
+    <button id="uploadFab" aria-label="Upload files">+</button>
+    <p class="status" id="uploadStatus"></p>
   </section>
 
   <!-- QUOTA -->
-  <section id="quotaScreen" class="hidden">
+  <section id="quotaScreen" class="hidden pad">
     <h1>Storage</h1>
     <p class="sub">Combined pool across connected accounts</p>
     <div class="card" id="quotaCard"><p class="status">Loading…</p></div>
@@ -180,7 +235,7 @@
   </section>
 
   <!-- BACKUP -->
-  <section id="backupScreen" class="hidden">
+  <section id="backupScreen" class="hidden pad">
     <h1>Auto backup</h1>
     <p class="sub">New photos &amp; files upload to your pool automatically,
     divided across accounts. Nothing is deleted from this phone.</p>
@@ -280,6 +335,39 @@
     if (mime.indexOf('audio/') === 0) return '🎵';
     if (mime.indexOf('pdf') >= 0) return '📕';
     return '📄';
+  }
+
+  // ---- friendly errors + batched operations ----
+  function friendlyError(e) {
+    var m = (e && e.message) || String(e || '');
+    if (/failed to fetch|network|load failed|fetch/i.test(m)) return "Can't reach your 9Drive server";
+    return m;
+  }
+  function serverErrorCard() {
+    return '<div class="errorCard"><div class="errIcon">☁️</div>' +
+      "<h3>Can't reach your 9Drive server</h3>" +
+      '<p>Start 9Drive in UserLAnd on this phone, wait a few seconds, then tap Retry.</p>' +
+      '<button class="retryBtn" id="retryBtn">Retry</button></div>';
+  }
+  // Run fn(item) in chunks of 50 (server batch limit is 100; stay well under).
+  // Resolves { ok: [items], failed: [items] } — never rejects for item failures.
+  function inChunks(items, fn) {
+    var ok = [], failed = [], i = 0;
+    function next() {
+      if (i >= items.length) return Promise.resolve({ ok: ok, failed: failed });
+      var chunk = items.slice(i, i + 50); i += 50;
+      return Promise.all(chunk.map(function (item) {
+        return Promise.resolve().then(function () { return fn(item); })
+          .then(function () { ok.push(item); }, function () { failed.push(item); });
+      })).then(next);
+    }
+    return next();
+  }
+  function countMsg(verb, res) {
+    var msg = verb + ' ' + res.ok.length + ' file(s)';
+    if (res.failed.length) msg += ' — ' + res.failed.length + ' failed, try again';
+    else msg += ' ✓';
+    return msg;
   }
 
   // ---- auth + API ----
@@ -436,7 +524,7 @@
         showApp();
       });
     }).catch(function (e) {
-      $('loginStatus').textContent = e.message + ' — is the UserLAnd server running?';
+      $('loginStatus').textContent = friendlyError(e) + ' — start 9Drive in UserLAnd, then try again.';
       $('loginStatus').className = 'status err';
     }).finally(function () { $('loginBtn').disabled = false; });
   };
@@ -447,7 +535,7 @@
     var q = $('search').value.trim();
     var filesPath = q ? '/files?q=' + encodeURIComponent(q)
                       : '/files' + (currentFolder ? '?folderId=' + encodeURIComponent(currentFolder) : '');
-    $('fileList').innerHTML = '<p class="status">Loading…</p>';
+    $('fileList').innerHTML = '<p class="status loadingPad">Loading…</p>';
     var foldersP = q ? Promise.resolve({ folders: [] })
                      : api('/folders' + (currentFolder ? '?parentId=' + encodeURIComponent(currentFolder) : ''));
     Promise.all([api(filesPath), foldersP]).then(function (r) {
@@ -456,8 +544,9 @@
       populateAccountFilter();
       renderFiles();
     }).catch(function (e) {
-      if (e.message !== 'session')
-        $('fileList').innerHTML = '<p class="status err">' + esc(e.message) + ' — is the UserLAnd server running?</p>';
+      if (e.message === 'session') return;
+      $('fileList').innerHTML = serverErrorCard();
+      $('retryBtn').onclick = loadFiles;
     });
   }
   function isDocMime(mime) {
@@ -519,7 +608,7 @@
       b.classList.toggle('active', b.dataset.collection === collection);
     });
     var n = activeFilterCount();
-    $('filtersBtn').innerHTML = 'Filters' + (n ? '<span class="badge">' + n + '</span>' : '');
+    $('filtersBtn').innerHTML = '⚙ Filters' + (n ? '<span class="badge">' + n + '</span>' : '');
     $('filtersBtn').classList.toggle('active', n > 0);
     $('filterCount').textContent = currentFiles.length + ' of ' + allFiles.length + ' files';
     $('filesSub').textContent = collection === 'favorites' || viewMode === 'starred' ? 'Your starred favorites'
@@ -541,16 +630,19 @@
     return d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
   }
   function isTimelineView() {
-    return collection === 'photos' || collection === 'screenshots' ||
-      collection === 'favorites' || viewMode === 'recents' || viewMode === 'starred';
+    if ($('search').value.trim()) return false; // search results: list with names
+    return collection !== 'documents' && collection !== 'albums';
   }
   function renderFiles() {
     currentFiles = visibleFiles();
     var showFolders = (!collection || collection === 'albums') && !viewMode && activeFilterCount() === 0 && !$('search').value.trim();
     if (!currentFiles.length && !(showFolders && currentFolders.length)) {
-      $('fileList').innerHTML = '<p class="status">' +
-        (viewMode === 'starred' || collection === 'favorites' ? 'No starred files yet. Tap ☆ on a file to favorite it.'
-         : allFiles.length ? 'No files match these filters.' : 'Nothing here yet. Upload something!') + '</p>';
+      $('fileList').innerHTML = '<div class="emptyCard"><h3>' +
+        (viewMode === 'starred' || collection === 'favorites' ? 'No favorites yet'
+         : allFiles.length ? 'No matches' : 'Nothing here yet') + '</h3><p>' +
+        (viewMode === 'starred' || collection === 'favorites' ? 'Tap ☆ on a file to favorite it.'
+         : allFiles.length ? 'No files match these filters. Try clearing them.'
+         : 'Tap + to upload your first file.') + '</p></div>';
       updateFilterUI(); updateSelectBar();
       return;
     }
@@ -572,7 +664,7 @@
         var isImg = (f.mimeType || '').indexOf('image/') === 0;
         html += '<div class="tile' + (selectedIds.has(f.id) ? ' selected' : '') + '" data-file="' + i + '"' +
           (isImg ? ' data-thumb="' + i + '"' : '') + '>' +
-          (isImg ? '' : '<div class="tileIcon">' + iconFor(f.mimeType) + '</div>') +
+          (isImg ? '' : '<div class="tileIcon">' + iconFor(f.mimeType) + '</div><div class="tileName">' + esc(f.name) + '</div>') +
           (f.starred ? '<span class="tileStar">★</span>' : '') + '</div>';
       });
       if (lastGroup !== null) html += '</div>';
@@ -646,29 +738,41 @@
   $('selectStar').onclick = function () {
     var files = selectedFiles();
     var target = !files.every(function (f) { return f.starred; });
-    Promise.all(files.map(function (f) {
-      f.starred = target;
+    files.forEach(function (f) { f.starred = target; });
+    inChunks(files, function (f) {
       return api('/files/' + encodeURIComponent(f.id) + '/star', {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ starred: target })
-      }).catch(function () { f.starred = !target; });
-    })).then(function () { setStatus((target ? 'Starred ' : 'Unstarred ') + files.length + ' file(s) ✓', 'ok'); clearSelection(); });
+      }).catch(function (e) { f.starred = !target; throw e; });
+    }).then(function (res) {
+      setStatus(countMsg(target ? 'Starred' : 'Unstarred', res), res.failed.length ? 'err' : 'ok');
+      clearSelection();
+    });
   };
   function shareLinks(files) {
-    return Promise.all(files.map(function (f) {
+    var urls = [];
+    return inChunks(files, function (f) {
       return api('/files/' + encodeURIComponent(f.id) + '/share', { method: 'POST' })
-        .then(function (d) { return d.url; });
-    }));
+        .then(function (d) { urls.push(d.url); });
+    }).then(function (res) { return { urls: urls, failed: res.failed.length }; });
   }
   $('selectShare').onclick = function () {
     var files = selectedFiles();
-    shareLinks(files).then(function (urls) {
-      var text = urls.join('\n');
-      if (navigator.share) return navigator.share({ title: '9Drive', text: text });
+    shareLinks(files).then(function (r) {
+      if (!r.urls.length) throw new Error('no share links created');
+      var text = r.urls.join('\n');
+      var done = function () {
+        if (r.failed) setStatus('Shared ' + r.urls.length + ' link(s) — ' + r.failed + ' failed', 'err');
+      };
+      if (navigator.share) return navigator.share({ title: '9Drive', text: text }).then(done);
       if (navigator.clipboard) return navigator.clipboard.writeText(text)
-        .then(function () { setStatus('Share link(s) copied ✓', 'ok'); });
+        .then(function () {
+          setStatus('Copied ' + r.urls.length + ' share link(s)' +
+            (r.failed ? ' — ' + r.failed + ' failed' : ' ✓'), r.failed ? 'err' : 'ok');
+        });
+      done();
     }).then(clearSelection).catch(function (e) {
-      if (!e || e.name !== 'AbortError') setStatus('Share failed: ' + e.message, 'err');
+      if (!e || e.name !== 'AbortError') setStatus('Share failed: ' + friendlyError(e), 'err');
     });
   };
   $('selectDownload').onclick = function () {
@@ -694,16 +798,25 @@
   $('selectTrash').onclick = function () {
     var files = selectedFiles();
     if (!confirm('Move ' + files.length + ' file(s) to trash? You can restore from Recycle Bin on the website.')) return;
-    api('/files/batch', {
-      method: 'DELETE', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fileIds: files.map(function (f) { return f.id; }) })
-    }).then(function () {
-      var ids = selectedIds;
-      allFiles = allFiles.filter(function (f) { return !ids.has(f.id); });
-      selectedIds = new Set();
-      setStatus('Moved to trash ✓', 'ok');
+    var chunks = [];
+    for (var i = 0; i < files.length; i += 50) chunks.push(files.slice(i, i + 50));
+    inChunks(chunks, function (chunk) {
+      return api('/files/batch', {
+        method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fileIds: chunk.map(function (f) { return f.id; }) })
+      });
+    }).then(function (res) {
+      var doneIds = new Set();
+      res.ok.forEach(function (chunk) { chunk.forEach(function (f) { doneIds.add(f.id); }); });
+      var failedCount = files.length - doneIds.size;
+      allFiles = allFiles.filter(function (f) { return !doneIds.has(f.id); });
+      selectedIds = new Set(files.filter(function (f) { return !doneIds.has(f.id); })
+        .map(function (f) { return f.id; }));
+      setStatus('Moved ' + doneIds.size + ' file(s) to trash' +
+        (failedCount ? ' — ' + failedCount + ' failed, still selected' : ' ✓'),
+        failedCount ? 'err' : 'ok');
       renderFiles();
-    }).catch(function (e) { setStatus('Trash failed: ' + e.message, 'err'); });
+    });
   };
   function toggleStar(f) {
     if (!f) return;
@@ -721,7 +834,7 @@
       f.starred = !next; // rollback
       syncStarUI(f);
       if ($('viewer').classList.contains('hidden')) renderFiles();
-      $('uploadStatus').textContent = 'Could not update star: ' + e.message;
+      $('uploadStatus').textContent = 'Could not update star: ' + friendlyError(e);
       $('uploadStatus').className = 'status err';
     });
   }
@@ -798,6 +911,14 @@ $('newFolderBtn').onclick = function () {
       .catch(function (e) { $('newFolderStatus').textContent = 'Could not create folder: ' + e.message; });
   };
     $('uploadBtn').onclick = function () { $('picker').click(); };
+  $('uploadFab').onclick = function () { $('picker').click(); };
+  $('searchToggleBtn').onclick = function () {
+    var wrap = $('searchWrap'), opening = wrap.classList.contains('hidden');
+    wrap.classList.toggle('hidden', !opening);
+    $('searchToggleBtn').textContent = opening ? '✕' : '🔍';
+    if (opening) $('search').focus();
+    else if ($('search').value) { $('search').value = ''; loadFiles(); }
+  };
   $('picker').onchange = function () {
     var files = Array.prototype.slice.call($('picker').files || []);
     $('picker').value = '';
@@ -809,7 +930,7 @@ $('newFolderBtn').onclick = function () {
                folderId: currentFolder || undefined };
     })));
     files.forEach(function (f, i) { form.append('file-' + i, f); });
-    $('uploadBtn').disabled = true;
+    $('uploadBtn').disabled = true; $('uploadFab').disabled = true;
     $('uploadStatus').textContent = 'Uploading ' + files.length + ' file(s)…';
     $('uploadStatus').className = 'status';
     api('/uploads', { method: 'POST', body: form }).then(function () {
@@ -817,9 +938,9 @@ $('newFolderBtn').onclick = function () {
       $('uploadStatus').className = 'status ok';
       loadFiles();
     }).catch(function (e) {
-      $('uploadStatus').textContent = 'Upload failed: ' + e.message;
+      $('uploadStatus').textContent = 'Upload failed: ' + friendlyError(e);
       $('uploadStatus').className = 'status err';
-    }).finally(function () { $('uploadBtn').disabled = false; });
+    }).finally(function () { $('uploadBtn').disabled = false; $('uploadFab').disabled = false; });
   };
 
 
@@ -918,7 +1039,7 @@ $('newFolderBtn').onclick = function () {
       }
     }).catch(function (e) {
       if (seq !== viewerSeq) return;
-      showViewerMsg('Could not load preview: ' + e.message + '\nIs the UserLAnd server running?');
+      showViewerMsg('Could not load preview: ' + friendlyError(e) + '\nStart 9Drive in UserLAnd, then reopen this file.');
       $('viewerMsg').style.whiteSpace = 'pre-line';
     });
   }
@@ -946,9 +1067,10 @@ $('newFolderBtn').onclick = function () {
   $('viewerShare').onclick = function () {
     var f = currentFiles[viewerIndex];
     if (!f) return;
-    shareLinks([f]).then(function (urls) {
-      if (navigator.share) return navigator.share({ title: f.name, text: urls[0] });
-      if (navigator.clipboard) return navigator.clipboard.writeText(urls[0])
+    shareLinks([f]).then(function (r) {
+      if (!r.urls.length) throw new Error('no share link created');
+      if (navigator.share) return navigator.share({ title: f.name, text: r.urls[0] });
+      if (navigator.clipboard) return navigator.clipboard.writeText(r.urls[0])
         .then(function () { $('viewerMeta').textContent = 'Share link copied ✓'; });
     }).catch(function (e) {
       if (!e || e.name !== 'AbortError') $('viewerMeta').textContent = 'Share failed: ' + e.message;
@@ -1084,8 +1206,9 @@ $('newFolderBtn').onclick = function () {
       });
       $('accountsCard').innerHTML = html;
     }).catch(function (e) {
-      if (e.message !== 'session')
-        $('quotaCard').innerHTML = '<p class="status err">' + esc(e.message) + ' — is the UserLAnd server running?</p>';
+      if (e.message === 'session') return;
+      $('quotaCard').innerHTML = serverErrorCard();
+      $('retryBtn').onclick = loadQuota;
     });
   }
 
@@ -1094,8 +1217,13 @@ $('newFolderBtn').onclick = function () {
     $('backupStatus').textContent = msg;
     $('backupStatus').className = 'status ' + (cls || '');
   }
-  function loadBackup() {
-    if (!plugin) { setBackupStatus('Native backup plugin not available (open inside the app).', 'err'); return; }
+  function pluginMissing() {
+    setBackupStatus('Native backup plugin not available — open this inside the 9Drive app (not a browser).', 'err');
+  }
+  // keepMsg: a just-finished action's message; shown AFTER reload so the
+  // reload's lastStatus never overwrites it.
+  function loadBackup(keepMsg) {
+    if (!plugin) { pluginMissing(); return; }
     plugin.getSettings().then(function (s) {
       $('camera').checked = s.camera; $('screenshots').checked = s.screenshots;
       $('downloads').checked = s.downloads; $('wifiOnly').checked = s.wifiOnly;
@@ -1104,7 +1232,8 @@ $('newFolderBtn').onclick = function () {
       $('allMedia').checked = !!s.allMedia;
       $('chargingOnly').checked = s.chargingOnly;
       $('apiKey').placeholder = s.hasApiKey ? 'Backup key saved ✓ (paste to replace)' : 'Paste API key (9d_live_…)';
-      setBackupStatus(s.lastStatus || 'No backup yet.', s.hasApiKey ? 'ok' : '');
+      if (keepMsg) setBackupStatus(keepMsg, 'ok');
+      else setBackupStatus(s.lastStatus || 'No backup yet.', s.hasApiKey ? 'ok' : '');
     }).catch(function (e) { setBackupStatus('Could not load: ' + e.message, 'err'); });
   }
   function saveBackupSettings(apiKey) {
@@ -1119,7 +1248,7 @@ $('newFolderBtn').onclick = function () {
     });
   }
   $('keyBtn').onclick = function () {
-    if (!plugin) return;
+    if (!plugin) { pluginMissing(); return; }
     $('keyBtn').disabled = true;
     api('/api-keys', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                        body: JSON.stringify({ name: 'Phone auto backup' }) })
@@ -1127,24 +1256,25 @@ $('newFolderBtn').onclick = function () {
         if (!d || !d.secret) throw new Error('Server did not return a key.');
         return saveBackupSettings(d.secret);
       })
-      .then(function () { setBackupStatus('Backup key created & saved encrypted on this phone ✓', 'ok'); loadBackup(); })
+      .then(function () { loadBackup('Backup key created & saved encrypted on this phone ✓'); })
       .catch(function (e) { setBackupStatus('Could not create key: ' + e.message, 'err'); })
       .finally(function () { $('keyBtn').disabled = false; });
   };
   $('saveBtn').onclick = function () {
-    if (!plugin) return;
+    if (!plugin) { pluginMissing(); return; }
     saveBackupSettings($('apiKey').value.trim()).then(function () {
       $('apiKey').value = '';
-      setBackupStatus('Saved. Auto backup scheduled.', 'ok'); loadBackup();
+      loadBackup('Saved. Auto backup scheduled ✓');
     }).catch(function (e) { setBackupStatus('Save failed: ' + e.message, 'err'); });
   };
   $('permBtn').onclick = function () {
-    if (plugin) plugin.requestMediaPermissions().then(function () {
+    if (!plugin) { pluginMissing(); return; }
+    plugin.requestMediaPermissions().then(function () {
       setBackupStatus('Permission requested — tap Allow.', '');
-    });
+    }).catch(function (e) { setBackupStatus('Permission failed: ' + e.message, 'err'); });
   };
   $('nowBtn').onclick = function () {
-    if (!plugin) return;
+    if (!plugin) { pluginMissing(); return; }
     plugin.backupNow().then(function () {
       setBackupStatus('Backup started — watch the notification, then reopen this tab for the result.', 'ok');
     }).catch(function (e) { setBackupStatus('Could not start: ' + e.message, 'err'); });

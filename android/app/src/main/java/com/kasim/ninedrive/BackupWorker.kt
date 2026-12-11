@@ -12,8 +12,10 @@ import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.sync.Mutex
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -26,81 +28,230 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
     private data class Item(
         val uri: Uri, val name: String, val size: Long,
         val modified: Long, val mime: String, val key: String, val folderPath: String = ""
-    )
+    ) {
+        /** Server duplicate identity: same name + same size anywhere in the pool. */
+        val dupKey: String get() = "${name.lowercase(Locale.US)}|$size"
+    }
+
+    private data class ScanResult(val items: List<Item>, val errors: List<String>, val permissionDenied: Boolean)
 
     override suspend fun doWork(): Result {
+        // Process-wide guard: a manual run and the weekly run (or a retry)
+        // must never upload at the same time — that creates duplicates and
+        // races the uploaded-keys set. The other run already covers the work.
+        if (!runLock.tryLock()) return Result.success()
+        try {
+            return doWorkLocked()
+        } finally {
+            runLock.unlock()
+        }
+    }
+
+    private suspend fun doWorkLocked(): Result {
         val ctx = applicationContext
         val apiKey = BackupSettings.apiKey(ctx)
         if (apiKey.isBlank()) {
             BackupSettings.setLastStatus(ctx, "No API key saved yet — paste one in the app.")
             return Result.failure()
         }
+        if (!BackupSettings.anySourceSelected(ctx)) {
+            BackupSettings.setLastStatus(ctx, "No folders selected — turn on at least one backup folder in the app.")
+            return Result.failure()
+        }
+        // Permission first: without full media access MediaStore silently
+        // returns only the selected subset (or nothing), which used to be
+        // reported as "Up to date" while most photos were never scanned.
+        if (!BackupSettings.mediaPermissionOk(ctx)) {
+            BackupSettings.setLastStatus(
+                ctx,
+                "Permission missing — allow all photos and videos: " +
+                    "Settings > Apps > 9Drive > Permissions > Photos and videos > Allow all (${now()})."
+            )
+            return Result.failure()
+        }
         setForeground(foregroundInfo("Scanning for new files…"))
 
         val done = BackupSettings.uploadedKeys(ctx)
-        val scanned = scan(ctx)
-        var pending = scanned.filter { it.key !in done }
-
-        // Server-side duplicate prevention: same name+size anywhere in the
-        // pool (any account) = already backed up. Skip + remember locally.
-        // If the check itself fails (server down/old backend), upload anyway —
-        // the server also enforces duplicates on the upload path.
-        var skippedDuplicates = 0
-        if (pending.isNotEmpty()) {
-            setForeground(foregroundInfo("Checking ${pending.size} files for duplicates…"))
-            val existing = checkDuplicates(apiKey, pending)
-            if (existing.isNotEmpty()) {
-                val (dupes, fresh) = pending.partition { "${it.name.lowercase(Locale.US)}|${it.size}" in existing }
-                dupes.forEach { BackupSettings.markUploaded(ctx, it.key) }
-                skippedDuplicates = dupes.size
-                pending = fresh
-            }
-        }
-        if (pending.isEmpty()) {
+        val scan = scan(ctx)
+        if (scan.permissionDenied) {
             BackupSettings.setLastStatus(
                 ctx,
-                "Up to date — checked ${now()}, ${scanned.size} files scanned" +
-                    if (skippedDuplicates > 0) ", $skippedDuplicates duplicates skipped." else ", nothing new."
+                "Permission missing — allow all photos and videos: " +
+                    "Settings > Apps > 9Drive > Permissions > Photos and videos > Allow all (${now()})."
             )
-            return Result.success()
+            return Result.failure()
+        }
+        val scanned = scan.items
+        // Within-run duplicates: same name+size twice on the phone is one
+        // backup. Keep the first, remember the extras so they can be marked
+        // done together with it (only once it is confirmed on the server).
+        val extrasByKey = mutableMapOf<String, MutableList<String>>()
+        val distinctPending = mutableListOf<Item>()
+        val seenDupKeys = mutableSetOf<String>()
+        for (item in scanned) {
+            if (item.key in done) continue
+            if (seenDupKeys.add(item.dupKey)) {
+                distinctPending.add(item)
+            } else {
+                extrasByKey.getOrPut(item.dupKey) { mutableListOf() }.add(item.key)
+            }
+        }
+        var pending: List<Item> = distinctPending
+
+        // Keys confirmed on the server, persisted in batches (see flushMarks).
+        val pendingMarks = mutableListOf<String>()
+        fun queueMark(item: Item) {
+            pendingMarks.add(item.key)
+            extrasByKey[item.dupKey]?.let { pendingMarks.addAll(it) }
+            if (pendingMarks.size >= MARK_BATCH_SIZE) {
+                BackupSettings.markUploadedBatch(ctx, pendingMarks)
+                pendingMarks.clear()
+            }
+        }
+        fun flushMarks() {
+            if (pendingMarks.isNotEmpty()) {
+                BackupSettings.markUploadedBatch(ctx, pendingMarks)
+                pendingMarks.clear()
+            }
         }
 
-        var uploaded = 0
-        var failed = 0
-        var authFailed = false
-        for (item in pending) {
-            setForeground(foregroundInfo("Backing up ${uploaded + 1}/${pending.size}: ${item.name}"))
-            when (upload(ctx, apiKey, item)) {
-                UploadResult.OK -> { BackupSettings.markUploaded(ctx, item.key); uploaded++ }
-                UploadResult.AUTH -> { authFailed = true; failed++ }
-                UploadResult.RETRY -> failed++
+        var skippedDuplicates = 0
+        try {
+            // Server-side duplicate prevention: same name+size anywhere in
+            // the pool (any account) = already backed up. Skip + remember.
+            // FAIL CLOSED: if the check cannot be completed we do not upload
+            // blind — auth failure stops the run, anything else retries.
+            if (pending.isNotEmpty()) {
+                setForeground(foregroundInfo("Checking ${pending.size} files for duplicates…"))
+                when (val check = checkDuplicates(apiKey, pending)) {
+                    is DedupResult.Auth -> {
+                        // Keep partial chunk results before stopping.
+                        val (dupes, _) = pending.partition { it.dupKey in check.found }
+                        dupes.forEach { queueMark(it) }
+                        skippedDuplicates += dupes.size
+                        BackupSettings.setLastStatus(
+                            ctx,
+                            "API key rejected (${now()}). Create a new key in 9Drive and paste it again."
+                        )
+                        return Result.failure()
+                    }
+                    is DedupResult.Unavailable -> {
+                        val (dupes, fresh) = pending.partition { it.dupKey in check.found }
+                        dupes.forEach { queueMark(it) }
+                        skippedDuplicates += dupes.size
+                        pending = fresh
+                        if (pending.isNotEmpty()) {
+                            BackupSettings.setLastStatus(
+                                ctx,
+                                "Duplicate check unavailable (${check.message}) — nothing uploaded, " +
+                                    "will retry (${now()}). Is the UserLAnd server running?"
+                            )
+                            return Result.retry()
+                        }
+                    }
+                    is DedupResult.Ok -> {
+                        val (dupes, fresh) = pending.partition { it.dupKey in check.found }
+                        dupes.forEach { queueMark(it) }
+                        skippedDuplicates += dupes.size
+                        pending = fresh
+                    }
+                }
             }
-            if (authFailed) break
-        }
+            if (pending.isEmpty()) {
+                if (scan.errors.isNotEmpty()) {
+                    // Partial scan: never claim "Up to date".
+                    BackupSettings.setLastStatus(
+                        ctx,
+                        "Scan incomplete — ${scan.errors.first()} (${now()}). " +
+                            "${scanned.size} files scanned; not everything could be checked."
+                    )
+                    return Result.failure()
+                }
+                BackupSettings.setLastStatus(
+                    ctx,
+                    "Up to date — checked ${now()}, ${scanned.size} files scanned" +
+                        if (skippedDuplicates > 0) ", $skippedDuplicates duplicates skipped." else ", nothing new."
+                )
+                return Result.success()
+            }
 
-        val remaining = pending.size - uploaded
-        BackupSettings.setLastStatus(
-            ctx,
-            when {
-                authFailed -> "API key rejected (${now()}). Create a new key in 9Drive and paste it again."
-                failed > 0 -> "Backed up $uploaded, $failed failed (${now()}). Will retry — is the UserLAnd server running?"
-                remaining > 0 -> "Backed up $uploaded (${now()}). $remaining more queued for the next run."
-                else -> "Backed up $uploaded file(s)" +
-                    (if (skippedDuplicates > 0) ", $skippedDuplicates duplicates skipped" else "") +
-                    " — ${now()}."
+            var uploaded = 0
+            var retryableFailed = 0
+            var permanentFailed = 0
+            var permanentMessage = ""
+            var authFailed = false
+            for (item in pending) {
+                setForeground(foregroundInfo("Backing up ${uploaded + 1}/${pending.size}: ${item.name}"))
+                val outcome = upload(ctx, apiKey, item)
+                when (outcome.kind) {
+                    UploadKind.OK -> {
+                        queueMark(item)
+                        uploaded++
+                        skippedDuplicates += extrasByKey[item.dupKey]?.size ?: 0
+                    }
+                    UploadKind.DUPLICATE -> {
+                        // 409: server already has name+size — that is done.
+                        queueMark(item)
+                        skippedDuplicates += 1 + (extrasByKey[item.dupKey]?.size ?: 0)
+                    }
+                    UploadKind.AUTH -> { authFailed = true }
+                    UploadKind.PERMANENT -> {
+                        permanentFailed++
+                        if (permanentMessage.isBlank()) permanentMessage = outcome.message
+                    }
+                    UploadKind.RETRY -> retryableFailed++
+                }
+                if (authFailed) break
             }
-        )
-        return when {
-            authFailed -> Result.failure()
-            failed > 0 || remaining > 0 -> Result.retry()
-            else -> Result.success()
+
+            val scanNote = if (scan.errors.isNotEmpty())
+                " Scan was incomplete (${scan.errors.first()}) — not everything could be checked." else ""
+            BackupSettings.setLastStatus(
+                ctx,
+                when {
+                    authFailed ->
+                        "API key rejected (${now()}). Create a new key in 9Drive and paste it again.$scanNote"
+                    permanentFailed > 0 && retryableFailed > 0 ->
+                        "Backed up $uploaded, $permanentFailed rejected by server ($permanentMessage), " +
+                            "$retryableFailed failed (${now()}). Will retry the failed ones.$scanNote"
+                    permanentFailed > 0 ->
+                        "Backed up $uploaded, $permanentFailed rejected by server: $permanentMessage (${now()}).$scanNote"
+                    retryableFailed > 0 ->
+                        "Backed up $uploaded, $retryableFailed failed (${now()}). " +
+                            "Will retry — is the UserLAnd server running?$scanNote"
+                    else ->
+                        "Backed up $uploaded file(s)" +
+                            (if (skippedDuplicates > 0) ", $skippedDuplicates duplicates skipped" else "") +
+                            " — ${now()}.$scanNote"
+                }
+            )
+            return when {
+                authFailed -> Result.failure()
+                retryableFailed > 0 -> Result.retry()
+                permanentFailed > 0 || scan.errors.isNotEmpty() -> Result.failure()
+                else -> Result.success()
+            }
+        } finally {
+            flushMarks()
         }
     }
 
-    private enum class UploadResult { OK, AUTH, RETRY }
+    private enum class UploadKind { OK, DUPLICATE, AUTH, PERMANENT, RETRY }
+    private data class UploadOutcome(val kind: UploadKind, val message: String = "")
 
-    /** Returns lowercase "name|size" keys the server already has. Empty on any failure. */
-    private fun checkDuplicates(apiKey: String, items: List<Item>): Set<String> {
+    private sealed class DedupResult {
+        abstract val found: Set<String>
+        data class Ok(override val found: Set<String>) : DedupResult()
+        data class Auth(override val found: Set<String>, val message: String) : DedupResult()
+        data class Unavailable(override val found: Set<String>, val message: String) : DedupResult()
+    }
+
+    /**
+     * Returns lowercase "name|size" keys the server already has.
+     * On failure, [DedupResult.found] still carries the chunks that were
+     * confirmed before the failure, so those duplicates stay marked.
+     */
+    private fun checkDuplicates(apiKey: String, items: List<Item>): DedupResult {
         val found = mutableSetOf<String>()
         for (chunk in items.chunked(200)) {
             var conn: HttpURLConnection? = null
@@ -122,7 +273,15 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                     setRequestProperty("Content-Type", "application/json")
                 }
                 conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-                if (conn.responseCode !in 200..299) return emptySet()
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    val message = serverMessage(conn, code)
+                    return if (code == 401 || code == 403) {
+                        DedupResult.Auth(found, message)
+                    } else {
+                        DedupResult.Unavailable(found, message)
+                    }
+                }
                 val text = conn.inputStream.bufferedReader().use { it.readText() }
                 val duplicates = JSONObject(text).optJSONArray("duplicates") ?: JSONArray()
                 for (i in 0 until duplicates.length()) {
@@ -130,15 +289,25 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                     found.add("${d.optString("name").lowercase(Locale.US)}|${d.optString("size")}")
                 }
             } catch (e: Exception) {
-                return emptySet()
+                return DedupResult.Unavailable(found, e.message?.take(120) ?: "network error")
             } finally {
                 conn?.disconnect()
             }
         }
-        return found
+        return DedupResult.Ok(found)
     }
 
-    private fun upload(ctx: Context, apiKey: String, item: Item): UploadResult {
+    private fun upload(ctx: Context, apiKey: String, item: Item): UploadOutcome {
+        // Open the local file before connecting, so an unreadable file is a
+        // clean permanent failure instead of a half-sent multipart body.
+        val input = try {
+            ctx.contentResolver.openInputStream(item.uri)
+                ?: return UploadOutcome(UploadKind.PERMANENT, "Could not read ${item.name} on the phone")
+        } catch (e: SecurityException) {
+            return UploadOutcome(UploadKind.PERMANENT, "No permission to read ${item.name} on the phone")
+        } catch (e: Exception) {
+            return UploadOutcome(UploadKind.PERMANENT, "Could not read ${item.name} on the phone")
+        }
         val boundary = "----9DriveBoundary" + System.currentTimeMillis()
         var conn: HttpURLConnection? = null
         return try {
@@ -167,22 +336,46 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 out.write(meta.toByteArray(Charsets.UTF_8))
                 out.write("\r\n".toByteArray())
                 writePart(out, boundary, "file-0", item.name, item.mime)
-                val input = ctx.contentResolver.openInputStream(item.uri)
-                    ?: return UploadResult.RETRY
                 input.use { it.copyTo(out, 64 * 1024) }
                 out.write("\r\n--$boundary--\r\n".toByteArray())
                 out.flush()
             }
-            when (conn.responseCode) {
-                in 200..299 -> UploadResult.OK
-                401, 403 -> UploadResult.AUTH
-                else -> UploadResult.RETRY
+            when (val code = conn.responseCode) {
+                in 200..299 -> UploadOutcome(UploadKind.OK)
+                409 -> UploadOutcome(UploadKind.DUPLICATE, serverMessage(conn, code))
+                401, 403 -> UploadOutcome(UploadKind.AUTH, serverMessage(conn, code))
+                // 400/413/507 and every other 4xx: the server will keep
+                // rejecting this file — retrying only loops. Report its words.
+                in 400..499 -> UploadOutcome(UploadKind.PERMANENT, serverMessage(conn, code))
+                // 5xx (and anything unexpected): transient, retry later.
+                else -> UploadOutcome(UploadKind.RETRY, serverMessage(conn, code))
             }
+        } catch (e: IOException) {
+            // Network drop / timeout mid-upload: retry later.
+            UploadOutcome(UploadKind.RETRY, e.message?.take(120) ?: "network error")
         } catch (e: Exception) {
-            UploadResult.RETRY
+            UploadOutcome(UploadKind.RETRY, e.message?.take(120) ?: "upload error")
         } finally {
+            try { input.close() } catch (_: Exception) { }
             conn?.disconnect()
         }
+    }
+
+    /** Best-effort server error text: JSON message/error field, else raw body, else "HTTP <code>". */
+    private fun serverMessage(conn: HttpURLConnection, code: Int): String {
+        val raw = try {
+            conn.errorStream?.bufferedReader()?.use { it.readText() }?.trim().orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+        if (raw.isBlank()) return "HTTP $code"
+        val parsed = try {
+            val json = JSONObject(raw)
+            json.optString("message").ifBlank { json.optString("error") }
+        } catch (_: Exception) {
+            ""
+        }
+        return (parsed.ifBlank { raw }).take(200)
     }
 
     private fun writePart(out: OutputStream, boundary: String, name: String, fileName: String?, mime: String?) {
@@ -196,8 +389,10 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         out.write(sb.toString().toByteArray(Charsets.UTF_8))
     }
 
-    private fun scan(ctx: Context): List<Item> {
+    private fun scan(ctx: Context): ScanResult {
         val items = mutableListOf<Item>()
+        val errors = mutableListOf<String>()
+        var permissionDenied = false
         val wantCamera = BackupSettings.camera(ctx)
         val wantShots = BackupSettings.screenshots(ctx)
         val wantDownloads = BackupSettings.downloads(ctx)
@@ -207,7 +402,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         val wantMovies = BackupSettings.movies(ctx)
         val wantAllMedia = BackupSettings.allMedia(ctx)
 
-        fun collect(collection: Uri, pathFilter: (String, String) -> Boolean) {
+        fun collect(label: String, collection: Uri, pathFilter: (String, String) -> Boolean) {
             val projection = arrayOf(
                 MediaStore.MediaColumns._ID,
                 MediaStore.MediaColumns.DISPLAY_NAME,
@@ -217,10 +412,15 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 MediaStore.MediaColumns.RELATIVE_PATH
             )
             try {
-                ctx.contentResolver.query(
+                val cursor = ctx.contentResolver.query(
                     collection, projection, null, null,
                     "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
-                )?.use { c ->
+                )
+                if (cursor == null) {
+                    errors.add("$label could not be scanned")
+                    return
+                }
+                cursor.use { c ->
                     val idCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
                     val nameCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
                     val sizeCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
@@ -249,8 +449,12 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                         )
                     }
                 }
+            } catch (e: SecurityException) {
+                permissionDenied = true
+                errors.add("$label permission denied")
             } catch (e: Exception) {
-                // Permission missing or collection unavailable — skip this source.
+                // Record it: a partial scan must never read as "Up to date".
+                errors.add("$label could not be scanned (${e.message?.take(80) ?: "error"})")
             }
         }
 
@@ -267,13 +471,13 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         }
         if (wantAllMedia || wantCamera || wantShots || wantWhatsApp ||
             wantTelegram || wantPictures || wantMovies) {
-            collect(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, mediaFilter)
-            collect(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, mediaFilter)
+            collect("Photos", MediaStore.Images.Media.EXTERNAL_CONTENT_URI, mediaFilter)
+            collect("Videos", MediaStore.Video.Media.EXTERNAL_CONTENT_URI, mediaFilter)
         }
         if (wantDownloads && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            collect(MediaStore.Downloads.EXTERNAL_CONTENT_URI) { _, _ -> true }
+            collect("Downloads", MediaStore.Downloads.EXTERNAL_CONTENT_URI) { _, _ -> true }
         }
-        return items.distinctBy { it.key }
+        return ScanResult(items.distinctBy { it.key }, errors, permissionDenied)
     }
 
     private fun foregroundInfo(text: String): ForegroundInfo {
@@ -303,5 +507,8 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
     companion object {
         private const val CHANNEL_ID = "ninedrive_backup"
         private const val NOTIF_ID = 9001
+        private const val MARK_BATCH_SIZE = 25
+        /** One backup run at a time, across manual + weekly + retries. */
+        private val runLock = Mutex()
     }
 }

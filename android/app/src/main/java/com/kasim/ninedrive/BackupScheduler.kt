@@ -40,8 +40,10 @@ object BackupScheduler {
             .setConstraints(constraints)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
             .build()
+        // KEEP, not REPLACE: pressing the button again (or pressing it while
+        // a run is going) must not cancel/restart the run in progress.
         WorkManager.getInstance(ctx).enqueueUniqueWork(
-            MANUAL_NAME, ExistingWorkPolicy.REPLACE, request
+            MANUAL_NAME, ExistingWorkPolicy.KEEP, request
         )
     }
 }

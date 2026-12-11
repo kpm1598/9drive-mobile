@@ -27,6 +27,7 @@ class BackupPlugin : Plugin() {
         ret.put("wifiOnly", BackupSettings.wifiOnly(ctx))
         ret.put("chargingOnly", BackupSettings.chargingOnly(ctx))
         ret.put("lastStatus", BackupSettings.lastStatus(ctx))
+        ret.put("mediaPermissionOk", BackupSettings.mediaPermissionOk(ctx))
         call.resolve(ret)
     }
 

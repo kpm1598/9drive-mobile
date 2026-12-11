@@ -1,7 +1,10 @@
 package com.kasim.ninedrive
 
+import android.Manifest
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
@@ -69,9 +72,44 @@ object BackupSettings {
     fun uploadedKeys(ctx: Context): MutableSet<String> =
         HashSet(plain(ctx).getStringSet("uploaded_keys", emptySet()) ?: emptySet())
 
-    fun markUploaded(ctx: Context, key: String) {
+    fun markUploaded(ctx: Context, key: String) = markUploadedBatch(ctx, listOf(key))
+
+    /**
+     * Persist many confirmed keys in one write. commit() (not apply()) so a
+     * process kill right after cannot lose them and re-upload next run.
+     */
+    fun markUploadedBatch(ctx: Context, newKeys: Collection<String>) {
+        if (newKeys.isEmpty()) return
         val keys = uploadedKeys(ctx)
-        keys.add(key)
-        plain(ctx).edit().putStringSet("uploaded_keys", keys).apply()
+        keys.addAll(newKeys)
+        plain(ctx).edit().putStringSet("uploaded_keys", keys).commit()
+    }
+
+    /** True when at least one backup source toggle is on. */
+    fun anySourceSelected(ctx: Context): Boolean =
+        camera(ctx) || screenshots(ctx) || downloads(ctx) || whatsapp(ctx) ||
+            telegram(ctx) || pictures(ctx) || movies(ctx) || allMedia(ctx)
+
+    /** True when a selected source needs the photos/videos permission. */
+    fun mediaSourceSelected(ctx: Context): Boolean =
+        camera(ctx) || screenshots(ctx) || whatsapp(ctx) || telegram(ctx) ||
+            pictures(ctx) || movies(ctx) || allMedia(ctx)
+
+    /**
+     * Full media access for the selected sources. Partial access
+     * ("Select photos", Android 14+) leaves READ_MEDIA_IMAGES/VIDEO denied,
+     * so it correctly counts as missing here — a partial scan must never
+     * be reported as up to date. Downloads-only needs no media permission.
+     */
+    fun mediaPermissionOk(ctx: Context): Boolean {
+        if (!mediaSourceSelected(ctx)) return true
+        val needed = if (Build.VERSION.SDK_INT >= 33) {
+            listOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+        } else {
+            listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+        return needed.all {
+            ctx.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
+        }
     }
 }

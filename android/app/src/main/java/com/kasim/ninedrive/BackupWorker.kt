@@ -389,6 +389,42 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         out.write(sb.toString().toByteArray(Charsets.UTF_8))
     }
 
+    /**
+     * Map a phone MediaStore relative path to ONE friendly 9Drive folder.
+     * Never mirror raw chains like Android/media/com.whatsapp.w4b/... —
+     * Kasim sees 'WhatsApp Images', not the package path.
+     */
+    private fun friendlyFolder(path: String, name: String, mime: String): String {
+        val p = path.trim('/').lowercase(Locale.US)
+        val n = name.lowercase(Locale.US)
+        val segments = p.split('/').filter { it.isNotBlank() }
+        return when {
+            p.contains("whatsapp") -> when {
+                segments.any { it.contains("video") } || mime.startsWith("video/") -> "WhatsApp Video"
+                segments.any { it.contains("document") } -> "WhatsApp Documents"
+                segments.any { it.contains("audio") || it.contains("voice") } -> "WhatsApp Audio"
+                else -> "WhatsApp Images"
+            }
+            p.contains("telegram") -> "Telegram"
+            p.contains("screenshot") || n.startsWith("screenshot") -> "Screenshots"
+            p == "dcim/camera" || p.startsWith("dcim/camera/") -> "Camera"
+            segments.firstOrNull() in setOf("download", "downloads") -> "Downloads"
+            segments.firstOrNull() == "pictures" -> "Pictures"
+            segments.firstOrNull() == "movies" || segments.contains("movies") -> "Movies"
+            segments.firstOrNull() == "dcim" -> "DCIM"
+            else -> {
+                // Last meaningful segment only; drop Android/media/com.* chains.
+                val meaningful = path.trim('/').split('/').filter { segment ->
+                    val s = segment.lowercase(Locale.US)
+                    s.isNotBlank() && s !in setOf(
+                        "android", "media", "data", "obb", "storage", "emulated", "0"
+                    ) && !s.startsWith("com.") && !s.startsWith("org.") && !s.startsWith("net.")
+                }
+                meaningful.lastOrNull()?.trim().orEmpty().ifBlank { "Phone Backup" }
+            }
+        }
+    }
+
     private fun scan(ctx: Context): ScanResult {
         val items = mutableListOf<Item>()
         val errors = mutableListOf<String>()
@@ -444,7 +480,11 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                                 modified = modified,
                                 mime = c.getString(mimeCol) ?: "application/octet-stream",
                                 key = "$uri|$size|$modified",
-                                folderPath = path.trim('/')
+                                folderPath = friendlyFolder(
+                                    path,
+                                    displayName,
+                                    c.getString(mimeCol) ?: "application/octet-stream"
+                                )
                             )
                         )
                     }
